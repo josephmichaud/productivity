@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: 'postgres:18'
+    environment:
+      - 'POSTGRES_DB=productivity'
+      - 'POSTGRES_PASSWORD=localdev'
+      - 'POSTGRES_USER=productivity'
+    ports:
+      - '5432'
+    volumes:
+      - 'pgdata:/var/lib/postgresql'
+
+volumes:
+  pgdata:
