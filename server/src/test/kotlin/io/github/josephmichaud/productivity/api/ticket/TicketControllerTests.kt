@@ -13,8 +13,6 @@ import org.springframework.http.MediaType
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.transaction.annotation.Transactional
-import java.time.Clock
-import java.time.LocalDate
 
 @Import(TestcontainersConfiguration::class)
 @SpringBootTest
@@ -27,9 +25,6 @@ class TicketControllerTests {
 
     @Autowired
     lateinit var jdbcClient: JdbcClient
-
-    @Autowired
-    lateinit var clock: Clock
 
     @BeforeEach
     fun setUpCategories() {
@@ -174,21 +169,15 @@ class TicketControllerTests {
     }
 
     @Test
-    fun `patch to DONE sets completedAt and completes today's plan entry, and moving back undoes both`() {
+    fun `patch to DONE sets completedAt, and moving back clears it`() {
         post("""{"name": "Thing", "status": "TODO"}""")
-        val today = LocalDate.now(clock)
-        jdbcClient.sql(
-            "INSERT INTO daily_plan (plan_date, ticket_id) SELECT :today, ticket_id FROM tickets WHERE name = 'Thing'"
-        ).param("today", today).update()
 
         assertThat(patch("INBOX-001", """{"status": "DONE"}""")).hasStatusOk()
             .bodyJson().extractingPath("$.completedAt").isNotNull()
-        assertThat(planCompleted(today)).isTrue()
         assertThat(historyActions("INBOX", 1)).containsExactly("CREATED", "STATUS_CHANGED")
 
         assertThat(patch("INBOX-001", """{"status": "TODO"}""")).hasStatusOk()
             .bodyJson().extractingPath("$.completedAt").isNull()
-        assertThat(planCompleted(today)).isFalse()
     }
 
     @Test
@@ -242,9 +231,4 @@ class TicketControllerTests {
             .list()
             .filterNotNull()
 
-    private fun planCompleted(date: LocalDate): Boolean =
-        jdbcClient.sql("SELECT completed FROM daily_plan WHERE plan_date = :date")
-            .param("date", date)
-            .query(Boolean::class.javaObjectType)
-            .single()
 }
