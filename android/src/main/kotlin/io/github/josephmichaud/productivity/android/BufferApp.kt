@@ -21,7 +21,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import io.github.josephmichaud.productivity.shared.TicketStatus
+import io.github.josephmichaud.productivity.android.quickadd.QuickAddScreen
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
 
@@ -62,9 +62,8 @@ fun BufferApp() {
         },
     ) { innerPadding ->
         NavHost(navController, startDestination = AddRoute, modifier = Modifier.padding(innerPadding)) {
-            // Placeholders until BUFFER-027 (quick-add) and BUFFER-029 (plan tomorrow)
-            composable<AddRoute> { Placeholder("Quick add: new tickets go to ${TicketStatus.BACKLOG}") }
-            composable<PlanRoute> { Placeholder("Plan tomorrow") }
+            composable<AddRoute> { QuickAddScreen() }
+            composable<PlanRoute> { Placeholder("Plan tomorrow") } // until BUFFER-029
         }
     }
 }

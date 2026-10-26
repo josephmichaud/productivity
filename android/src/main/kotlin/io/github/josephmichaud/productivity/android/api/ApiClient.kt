@@ -5,9 +5,14 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import retrofit2.http.Body
+import retrofit2.http.POST
 
-/** Calls to the Buffer server. Endpoints are added starting with BUFFER-027. */
-interface BufferApi
+/** Calls to the Buffer server. */
+interface BufferApi {
+    @POST("api/tickets")
+    suspend fun createTicket(@Body request: CreateTicketRequest): TicketResponse
+}
 
 object ApiClient {
     private val json = Json { ignoreUnknownKeys = true }

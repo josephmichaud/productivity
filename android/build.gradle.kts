@@ -1,8 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")        // AGP 9 compiles Kotlin itself; no separate kotlin-android plugin
     kotlin("plugin.compose")
     kotlin("plugin.serialization")
 }
+
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val apiBaseUrl: String = localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
 
 android {
     namespace = "io.github.josephmichaud.productivity.android"
@@ -15,8 +22,9 @@ android {
         versionCode = 1
         versionName = "0.0.1"
 
-        // The emulator reaches the PC's localhost at 10.0.2.2
-        buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:8080/\"")
+        // Default: the PC's server through `adb reverse tcp:8080 tcp:8080`, which works for a phone
+        // and an emulator alike. Override with buffer.apiBaseUrl in local.properties.
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildFeatures {
@@ -49,6 +57,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
 
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:3.0.0")
