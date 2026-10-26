@@ -1,7 +1,5 @@
 package io.github.josephmichaud.productivity.android
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -13,7 +11,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -21,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import io.github.josephmichaud.productivity.android.plan.PlanScreen
 import io.github.josephmichaud.productivity.android.quickadd.QuickAddScreen
 import kotlinx.serialization.Serializable
 import kotlin.reflect.KClass
@@ -63,14 +61,7 @@ fun BufferApp() {
     ) { innerPadding ->
         NavHost(navController, startDestination = AddRoute, modifier = Modifier.padding(innerPadding)) {
             composable<AddRoute> { QuickAddScreen() }
-            composable<PlanRoute> { Placeholder("Plan tomorrow") } // until BUFFER-029
+            composable<PlanRoute> { PlanScreen() }
         }
-    }
-}
-
-@Composable
-private fun Placeholder(text: String) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text)
     }
 }

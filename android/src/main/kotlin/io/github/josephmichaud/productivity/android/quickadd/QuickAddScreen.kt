@@ -42,6 +42,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.josephmichaud.productivity.android.ui.statusLabel
+import io.github.josephmichaud.productivity.android.ui.typeLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 
@@ -181,13 +183,4 @@ private fun <T> OptionDropdown(
             }
         }
     }
-}
-
-private fun typeLabel(type: TicketType) = type.name.lowercase().replaceFirstChar(Char::uppercase)
-
-private fun statusLabel(status: TicketStatus) = when (status) {
-    TicketStatus.BACKLOG -> "Backlog"
-    TicketStatus.TODO -> "To-Do"
-    TicketStatus.IN_PROGRESS -> "In Progress"
-    TicketStatus.DONE -> "Done"
 }

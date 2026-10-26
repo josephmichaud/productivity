@@ -25,6 +25,19 @@ data class TicketResponse(
     val type: TicketType,
     val status: TicketStatus,
     val name: String,
+    val estimateMinutes: Int? = null,
+)
+
+/** The complete set of ticket keys picked for a day; replaces whatever was picked before. */
+@Serializable
+data class UpdatePlanRequest(
+    val tickets: List<String>,
+)
+
+@Serializable
+data class PlanEntryResponse(
+    val date: String, // ISO date, e.g. 2026-10-27
+    val ticket: TicketResponse,
 )
 
 @Serializable

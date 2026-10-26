@@ -64,4 +64,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
 
     testImplementation(kotlin("test-junit")) // kotlin.test on JUnit 4, which Android unit tests run on
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0") // same version the app resolves
 }
