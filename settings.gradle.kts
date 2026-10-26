@@ -7,4 +7,4 @@ pluginManagement {
 }
 
 rootProject.name = "productivity"
-include("server", "shared", "android")
+include("server", "shared", "android", "desktop")

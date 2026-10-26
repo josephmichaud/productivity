@@ -8,4 +8,5 @@ plugins {
     id("org.springframework.boot") version "4.1.1" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
     id("com.android.application") version "9.1.0" apply false  // newest that IntelliJ's Android plugin supports
+    id("org.jetbrains.compose") version "1.12.2" apply false
 }
