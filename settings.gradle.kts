@@ -1,2 +1,10 @@
+pluginManagement {
+    repositories {
+        google()            // Android Gradle Plugin
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
 rootProject.name = "productivity"
-include("server", "shared")
+include("server", "shared", "android")

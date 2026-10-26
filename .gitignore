@@ -38,3 +38,9 @@ out/
 
 ### Kotlin ###
 .kotlin
+
+### Android ###
+local.properties
+
+### JVM heap dumps (written when a build runs out of memory) ###
+*.hprof
