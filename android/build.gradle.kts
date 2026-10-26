@@ -62,4 +62,6 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:3.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
+
+    testImplementation(kotlin("test-junit")) // kotlin.test on JUnit 4, which Android unit tests run on
 }

@@ -6,16 +6,20 @@ import okhttp3.MediaType.Companion.toMediaType
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.GET
 import retrofit2.http.POST
 
 /** Calls to the Buffer server. */
 interface BufferApi {
     @POST("api/tickets")
     suspend fun createTicket(@Body request: CreateTicketRequest): TicketResponse
+
+    @GET("api/categories")
+    suspend fun categories(): List<CategoryResponse>
 }
 
 object ApiClient {
-    private val json = Json { ignoreUnknownKeys = true }
+    internal val json = Json { ignoreUnknownKeys = true }
 
     val api: BufferApi = Retrofit.Builder()
         .baseUrl(BuildConfig.API_BASE_URL)

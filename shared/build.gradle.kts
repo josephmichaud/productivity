@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     kotlin("multiplatform")
 }
@@ -11,6 +13,10 @@ repositories {
 
 kotlin {
     jvmToolchain(25)
-    jvm()
-    // androidTarget() — added with the Android module
+    jvm {
+        compilerOptions {
+            // Used by the server (Java 25) and the Android app (Java 17), so build for the lower one
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
 }
