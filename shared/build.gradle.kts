@@ -1,7 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+// Code shared by the server, the Android app and the desktop app. All three run on the JVM,
+// so this is a plain Kotlin/JVM library.
 plugins {
-    kotlin("multiplatform")
+    kotlin("jvm")
 }
 
 group = "io.github.josephmichaud"
@@ -11,12 +13,14 @@ repositories {
     mavenCentral()
 }
 
+// Built for Java 17, the lowest of its users: the server and desktop app run on 25, Android on 17
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
 kotlin {
-    jvmToolchain(25)
-    jvm {
-        compilerOptions {
-            // Used by the server (Java 25) and the Android app (Java 17), so build for the lower one
-            jvmTarget.set(JvmTarget.JVM_17)
-        }
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
