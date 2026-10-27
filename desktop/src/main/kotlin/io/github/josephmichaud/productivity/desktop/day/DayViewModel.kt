@@ -1,0 +1,82 @@
+package io.github.josephmichaud.productivity.desktop.day
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.josephmichaud.productivity.desktop.api.ApiClient
+import io.github.josephmichaud.productivity.desktop.api.BufferApi
+import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.shared.TicketStatus
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import retrofit2.HttpException
+import java.io.IOException
+import java.time.LocalDate
+
+/** One category's tickets, for a section of a list. */
+data class TicketGroup(val categoryName: String, val tickets: List<TicketResponse>)
+
+data class DayState(
+    val date: LocalDate,
+    val picks: List<TicketGroup> = emptyList(),   // today's plan
+    val upNext: List<TicketGroup> = emptyList(),  // To-Do and In Progress, minus today's picks
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+/** Today's picks, plus the To-Do and In Progress pool as "up next". Read-only for now. */
+class DayViewModel(
+    private val api: BufferApi = ApiClient.api,
+    private val today: () -> LocalDate = { LocalDate.now() },
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(DayState(date = today()))
+    val state: StateFlow<DayState> = _state.asStateFlow()
+
+    init {
+        refresh()
+    }
+
+    /** Reloads everything, also picking up a new day if the date changed since opening. */
+    fun refresh() {
+        val date = today()
+        _state.update { it.copy(date = date, loading = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val (plan, pool, categories) = coroutineScope {
+                    val plan = async { api.getPlan(date.toString()) }
+                    val pool = async { api.listTickets(listOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS)) }
+                    val categories = async { api.categories() }
+                    Triple(plan.await(), pool.await(), categories.await())
+                }
+                val picks = plan.map { it.ticket }
+                val pickedKeys = picks.map { it.key }.toSet()
+                val categoryNames = categories.associate { it.key to it.name }
+                val upNext = pool.filter { it.key !in pickedKeys }
+
+                _state.update {
+                    it.copy(
+                        picks = groupByCategory(picks, categoryNames),
+                        upNext = groupByCategory(upNext, categoryNames),
+                        loading = false,
+                    )
+                }
+            } catch (e: IOException) {
+                _state.update { it.copy(loading = false, error = "Can't reach the server") }
+            } catch (e: HttpException) {
+                _state.update { it.copy(loading = false, error = "Server error (${e.code()})") }
+            }
+        }
+    }
+
+    /** Sections by category name, keeping the server's ticket order within each. */
+    private fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, String>): List<TicketGroup> =
+        tickets
+            .groupBy { it.category }
+            .map { (category, list) -> TicketGroup(categoryNames[category] ?: category, list) }
+            .sortedBy { it.categoryName }
+}
