@@ -32,7 +32,7 @@ class TicketControllerTests {
         jdbcClient.sql(
             """
             INSERT INTO categories (category_key, name)
-            VALUES ('INBOX', 'Inbox'), ('BUFFER', 'Buffer'), ('APPLE', 'Applying')
+            VALUES ('INBOX', 'Inbox'), ('WORK', 'Work'), ('HOME', 'Home')
             """
         ).update()
     }
@@ -56,28 +56,28 @@ class TicketControllerTests {
 
     @Test
     fun `create numbers tickets separately per category`() {
-        post("""{"name": "First", "category": "BUFFER"}""")
-        post("""{"name": "Second", "category": "BUFFER"}""")
-        val result = post("""{"name": "Other", "category": "APPLE"}""")
+        post("""{"name": "First", "category": "WORK"}""")
+        post("""{"name": "Second", "category": "WORK"}""")
+        val result = post("""{"name": "Other", "category": "HOME"}""")
 
-        assertThat(result).bodyJson().extractingPath("$.key").isEqualTo("APPLE-001")
-        assertThat(mvc.get().uri("/api/tickets/BUFFER-002")).hasStatusOk()
+        assertThat(result).bodyJson().extractingPath("$.key").isEqualTo("HOME-001")
+        assertThat(mvc.get().uri("/api/tickets/WORK-002")).hasStatusOk()
     }
 
     @Test
     fun `create with a parent in the same category`() {
-        post("""{"name": "Epic", "category": "BUFFER", "type": "EPIC"}""")
-        val result = post("""{"name": "Story", "category": "BUFFER", "type": "STORY", "parentKey": "BUFFER-001"}""")
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
+        val result = post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
 
         assertThat(result).hasStatus(HttpStatus.CREATED)
-            .bodyJson().extractingPath("$.parentKey").isEqualTo("BUFFER-001")
+            .bodyJson().extractingPath("$.parentKey").isEqualTo("WORK-001")
     }
 
     @Test
     fun `create rejects a parent from another category`() {
-        post("""{"name": "Epic", "category": "BUFFER", "type": "EPIC"}""")
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
 
-        assertThat(post("""{"name": "Story", "category": "APPLE", "parentKey": "BUFFER-001"}"""))
+        assertThat(post("""{"name": "Story", "category": "HOME", "parentKey": "WORK-001"}"""))
             .hasStatus(HttpStatus.BAD_REQUEST)
     }
 
@@ -96,15 +96,15 @@ class TicketControllerTests {
 
     @Test
     fun `get accepts lowercase and unpadded keys`() {
-        post("""{"name": "Thing", "category": "BUFFER"}""")
+        post("""{"name": "Thing", "category": "WORK"}""")
 
-        assertThat(mvc.get().uri("/api/tickets/buffer-1")).hasStatusOk()
-            .bodyJson().extractingPath("$.key").isEqualTo("BUFFER-001")
+        assertThat(mvc.get().uri("/api/tickets/work-1")).hasStatusOk()
+            .bodyJson().extractingPath("$.key").isEqualTo("WORK-001")
     }
 
     @Test
     fun `get returns 404 for an unknown ticket and 400 for a malformed key`() {
-        assertThat(mvc.get().uri("/api/tickets/BUFFER-999")).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(mvc.get().uri("/api/tickets/WORK-999")).hasStatus(HttpStatus.NOT_FOUND)
         assertThat(mvc.get().uri("/api/tickets/not-a-key")).hasStatus(HttpStatus.BAD_REQUEST)
     }
 
@@ -112,14 +112,14 @@ class TicketControllerTests {
 
     @Test
     fun `list filters by status and category`() {
-        post("""{"name": "Backlog one", "category": "BUFFER"}""")
-        post("""{"name": "To-do one", "category": "BUFFER", "status": "TODO"}""")
-        post("""{"name": "Other category", "category": "APPLE", "status": "TODO"}""")
+        post("""{"name": "Backlog one", "category": "WORK"}""")
+        post("""{"name": "To-do one", "category": "WORK", "status": "TODO"}""")
+        post("""{"name": "Other category", "category": "HOME", "status": "TODO"}""")
 
-        assertThat(mvc.get().uri("/api/tickets?status=TODO&category=BUFFER")).hasStatusOk()
-            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("BUFFER-002")
+        assertThat(mvc.get().uri("/api/tickets?status=TODO&category=WORK")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("WORK-002")
         assertThat(mvc.get().uri("/api/tickets?status=TODO")).hasStatusOk()
-            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("APPLE-001", "BUFFER-002")
+            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("HOME-001", "WORK-002")
     }
 
     @Test
@@ -162,10 +162,10 @@ class TicketControllerTests {
 
     @Test
     fun `patch with a null parentKey removes the parent`() {
-        post("""{"name": "Epic", "category": "BUFFER", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "BUFFER", "type": "STORY", "parentKey": "BUFFER-001"}""")
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
 
-        assertThat(patch("BUFFER-002", """{"parentKey": null}""")).hasStatusOk()
+        assertThat(patch("WORK-002", """{"parentKey": null}""")).hasStatusOk()
             .bodyJson().extractingPath("$.parentKey").isNull()
     }
 
@@ -201,11 +201,11 @@ class TicketControllerTests {
 
     @Test
     fun `patch rejects a parent change that would create a loop`() {
-        post("""{"name": "Epic", "category": "BUFFER", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "BUFFER", "type": "STORY", "parentKey": "BUFFER-001"}""")
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
 
-        assertThat(patch("BUFFER-001", """{"parentKey": "BUFFER-002"}""")).hasStatus(HttpStatus.BAD_REQUEST)
-        assertThat(patch("BUFFER-001", """{"parentKey": "BUFFER-001"}""")).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(patch("WORK-001", """{"parentKey": "WORK-002"}""")).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(patch("WORK-001", """{"parentKey": "WORK-001"}""")).hasStatus(HttpStatus.BAD_REQUEST)
     }
 
     // --- helpers ---

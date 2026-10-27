@@ -32,42 +32,42 @@ class PlanControllerTests {
     @BeforeEach
     fun setUp() {
         jdbcClient.sql(
-            "INSERT INTO categories (category_key, name) VALUES ('INBOX', 'Inbox'), ('BUFFER', 'Buffer'), ('APPLE', 'Applying')"
+            "INSERT INTO categories (category_key, name) VALUES ('INBOX', 'Inbox'), ('WORK', 'Work'), ('HOME', 'Home')"
         ).update()
-        createTicket("""{"name": "Endpoints", "category": "BUFFER", "status": "TODO"}""")   // BUFFER-001
-        createTicket("""{"name": "Android", "category": "BUFFER", "status": "TODO"}""")     // BUFFER-002
-        createTicket("""{"name": "Unemployment", "category": "APPLE", "status": "TODO"}""") // APPLE-001
+        createTicket("""{"name": "Write report", "category": "WORK", "status": "TODO"}""")   // WORK-001
+        createTicket("""{"name": "Review budget", "category": "WORK", "status": "TODO"}""")     // WORK-002
+        createTicket("""{"name": "Pay electric bill", "category": "HOME", "status": "TODO"}""") // HOME-001
     }
 
     // --- PUT and GET /api/plan/{date} ---
 
     @Test
     fun `put sets the day's picks and get returns them`() {
-        assertThat(putPlan("""{"tickets": ["BUFFER-001", "APPLE-001"]}""")).hasStatusOk()
+        assertThat(putPlan("""{"tickets": ["WORK-001", "HOME-001"]}""")).hasStatusOk()
 
         assertThat(mvc.get().uri("/api/plan/$date")).hasStatusOk().bodyJson().apply {
-            extractingPath("$[*].ticket.key").asArray().containsExactly("APPLE-001", "BUFFER-001")
+            extractingPath("$[*].ticket.key").asArray().containsExactly("HOME-001", "WORK-001")
             extractingPath("$[0].date").isEqualTo(date)
         }
     }
 
     @Test
     fun `put replaces the picks`() {
-        putPlan("""{"tickets": ["BUFFER-001", "BUFFER-002"]}""")
+        putPlan("""{"tickets": ["WORK-001", "WORK-002"]}""")
 
-        assertThat(putPlan("""{"tickets": ["BUFFER-002", "APPLE-001"]}""")).hasStatusOk()
-            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("APPLE-001", "BUFFER-002")
+        assertThat(putPlan("""{"tickets": ["WORK-002", "HOME-001"]}""")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("HOME-001", "WORK-002")
     }
 
     @Test
     fun `put ignores duplicate keys, including different spellings of the same key`() {
-        assertThat(putPlan("""{"tickets": ["BUFFER-001", "buffer-1", "BUFFER-001"]}""")).hasStatusOk()
-            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("BUFFER-001")
+        assertThat(putPlan("""{"tickets": ["WORK-001", "work-1", "WORK-001"]}""")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("WORK-001")
     }
 
     @Test
     fun `put with an empty list clears the day`() {
-        putPlan("""{"tickets": ["BUFFER-001"]}""")
+        putPlan("""{"tickets": ["WORK-001"]}""")
 
         assertThat(putPlan("""{"tickets": []}""")).hasStatusOk()
             .bodyJson().extractingPath("$").asArray().isEmpty()
@@ -75,11 +75,11 @@ class PlanControllerTests {
 
     @Test
     fun `put with an unknown ticket returns 404 and leaves the plan unchanged`() {
-        putPlan("""{"tickets": ["BUFFER-001"]}""")
+        putPlan("""{"tickets": ["WORK-001"]}""")
 
-        assertThat(putPlan("""{"tickets": ["APPLE-001", "BUFFER-999"]}""")).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(putPlan("""{"tickets": ["HOME-001", "WORK-999"]}""")).hasStatus(HttpStatus.NOT_FOUND)
         assertThat(mvc.get().uri("/api/plan/$date")).hasStatusOk()
-            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("BUFFER-001")
+            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("WORK-001")
     }
 
     @Test
@@ -93,8 +93,8 @@ class PlanControllerTests {
     @Test
     fun `categories are listed by key`() {
         assertThat(mvc.get().uri("/api/categories")).hasStatusOk().bodyJson().apply {
-            extractingPath("$[*].key").asArray().containsExactly("APPLE", "BUFFER", "INBOX")
-            extractingPath("$[0].name").isEqualTo("Applying")
+            extractingPath("$[*].key").asArray().containsExactly("HOME", "INBOX", "WORK")
+            extractingPath("$[0].name").isEqualTo("Home")
         }
     }
 

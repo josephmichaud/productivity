@@ -55,7 +55,7 @@ class Ticket(
     @UpdateTimestamp
     var updatedAt: Instant? = null
 
-    /** Display key, e.g. BUFFER-004. */
+    /** Display key, e.g. WORK-004. */
     val key: String
         get() = ticketKey(category.categoryKey, ticketNumber)
 }

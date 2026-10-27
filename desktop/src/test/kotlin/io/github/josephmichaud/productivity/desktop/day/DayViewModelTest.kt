@@ -29,14 +29,14 @@ class DayViewModelTest {
 
     private val api = FakeApi(
         tickets = listOf(
-            ticket("BUFFER-031", "Draft view screen", TicketStatus.IN_PROGRESS),
-            ticket("BUFFER-032", "Ticket actions", TicketStatus.TODO),
-            ticket("APPLE-002", "Draft a resume", TicketStatus.TODO),
-            ticket("APPLE-003", "Apply for unemployment", TicketStatus.DONE),
+            ticket("WORK-031", "Write report", TicketStatus.IN_PROGRESS),
+            ticket("WORK-032", "Prepare slides", TicketStatus.TODO),
+            ticket("HOME-002", "Clean the garage", TicketStatus.TODO),
+            ticket("HOME-003", "Pay electric bill", TicketStatus.DONE),
         ),
         plans = mapOf(
-            LocalDate.of(2026, 10, 27) to listOf("BUFFER-031", "APPLE-003"),
-            LocalDate.of(2026, 10, 28) to listOf("BUFFER-032"),
+            LocalDate.of(2026, 10, 27) to listOf("WORK-031", "HOME-003"),
+            LocalDate.of(2026, 10, 28) to listOf("WORK-032"),
         ),
     )
 
@@ -56,12 +56,12 @@ class DayViewModelTest {
 
         assertEquals(today, state.date)
         assertEquals(
-            listOf("Applying" to listOf("APPLE-003"), "Buffer" to listOf("BUFFER-031")),
+            listOf("Home" to listOf("HOME-003"), "Work" to listOf("WORK-031")),
             state.picks.keysByCategory(),
         )
-        // BUFFER-031 is picked, so it isn't repeated under "up next"
+        // WORK-031 is picked, so it isn't repeated under "up next"
         assertEquals(
-            listOf("Applying" to listOf("APPLE-002"), "Buffer" to listOf("BUFFER-032")),
+            listOf("Home" to listOf("HOME-002"), "Work" to listOf("WORK-032")),
             state.upNext.keysByCategory(),
         )
         assertFalse(state.loading)
@@ -77,7 +77,7 @@ class DayViewModelTest {
 
         val state = viewModel.state.value
         assertEquals(LocalDate.of(2026, 10, 28), state.date)
-        assertEquals(listOf("Buffer" to listOf("BUFFER-032")), state.picks.keysByCategory())
+        assertEquals(listOf("Work" to listOf("WORK-032")), state.picks.keysByCategory())
     }
 
     @Test
@@ -96,7 +96,7 @@ class DayViewModelTest {
     fun `choosing the status a ticket already has sends nothing`() {
         val viewModel = viewModel()
 
-        viewModel.setStatus("BUFFER-032", TicketStatus.TODO)
+        viewModel.setStatus("WORK-032", TicketStatus.TODO)
 
         assertNull(api.lastUpdate)
     }
@@ -105,11 +105,11 @@ class DayViewModelTest {
     fun `starting a ticket sends the new status and reloads the lists`() {
         val viewModel = viewModel()
 
-        viewModel.setStatus("BUFFER-032", TicketStatus.IN_PROGRESS)
+        viewModel.setStatus("WORK-032", TicketStatus.IN_PROGRESS)
 
-        assertEquals("BUFFER-032" to TicketStatus.IN_PROGRESS, api.lastUpdate)
+        assertEquals("WORK-032" to TicketStatus.IN_PROGRESS, api.lastUpdate)
         val state = viewModel.state.value
-        assertEquals(TicketStatus.IN_PROGRESS, state.upNext.ticket("BUFFER-032").status)
+        assertEquals(TicketStatus.IN_PROGRESS, state.upNext.ticket("WORK-032").status)
         assertTrue(state.updating.isEmpty())
     }
 
@@ -117,18 +117,18 @@ class DayViewModelTest {
     fun `moving a ticket to Backlog takes it out of up next`() {
         val viewModel = viewModel()
 
-        viewModel.setStatus("APPLE-002", TicketStatus.BACKLOG)
+        viewModel.setStatus("HOME-002", TicketStatus.BACKLOG)
 
-        assertFalse("APPLE-002" in viewModel.state.value.upNext.flatMap { it.tickets }.map { it.key })
+        assertFalse("HOME-002" in viewModel.state.value.upNext.flatMap { it.tickets }.map { it.key })
     }
 
     @Test
     fun `finishing a pick keeps it in today's picks as Done`() {
         val viewModel = viewModel()
 
-        viewModel.setStatus("BUFFER-031", TicketStatus.DONE)
+        viewModel.setStatus("WORK-031", TicketStatus.DONE)
 
-        assertEquals(TicketStatus.DONE, viewModel.state.value.picks.ticket("BUFFER-031").status)
+        assertEquals(TicketStatus.DONE, viewModel.state.value.picks.ticket("WORK-031").status)
     }
 
     @Test
@@ -136,11 +136,11 @@ class DayViewModelTest {
         val viewModel = viewModel()
         api.failNextUpdate = IOException("offline")
 
-        viewModel.setStatus("BUFFER-032", TicketStatus.DONE)
+        viewModel.setStatus("WORK-032", TicketStatus.DONE)
 
         val state = viewModel.state.value
         assertEquals("Can't reach the server", state.error)
-        assertEquals(TicketStatus.TODO, state.upNext.ticket("BUFFER-032").status)
+        assertEquals(TicketStatus.TODO, state.upNext.ticket("WORK-032").status)
         assertTrue(state.updating.isEmpty())
     }
 
@@ -169,8 +169,8 @@ class DayViewModelTest {
         var failNextUpdate: Exception? = null
 
         override suspend fun categories() = listOf(
-            CategoryResponse("APPLE", "Applying"),
-            CategoryResponse("BUFFER", "Buffer"),
+            CategoryResponse("HOME", "Home"),
+            CategoryResponse("WORK", "Work"),
         )
 
         override suspend fun listTickets(statuses: List<TicketStatus>): List<TicketResponse> {

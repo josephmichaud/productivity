@@ -26,20 +26,20 @@ class ApiModelsTest {
     fun `every field set in the form is sent with the server's names and values`() {
         val json = encode(
             CreateTicketRequest(
-                name = "Practice wall jumps",
-                category = "LOCKET",
+                name = "Practice guitar scales",
+                category = "HOME",
                 type = TicketType.STORY,
                 status = TicketStatus.TODO,
-                description = "Sandbox, 20 minutes",
+                description = "20 minutes a day",
                 estimateMinutes = 30,
             )
         )
 
-        assertEquals("Practice wall jumps", json.getValue("name").jsonPrimitive.content)
-        assertEquals("LOCKET", json.getValue("category").jsonPrimitive.content)
+        assertEquals("Practice guitar scales", json.getValue("name").jsonPrimitive.content)
+        assertEquals("HOME", json.getValue("category").jsonPrimitive.content)
         assertEquals("STORY", json.getValue("type").jsonPrimitive.content)
         assertEquals("TODO", json.getValue("status").jsonPrimitive.content)
-        assertEquals("Sandbox, 20 minutes", json.getValue("description").jsonPrimitive.content)
+        assertEquals("20 minutes a day", json.getValue("description").jsonPrimitive.content)
         assertEquals(30, json.getValue("estimateMinutes").jsonPrimitive.int)
     }
 }

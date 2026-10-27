@@ -85,7 +85,7 @@ class TicketService(
         return TicketResponse.from(ticket)
     }
 
-    /** Finds a ticket by its key, e.g. BUFFER-004 or buffer-4. Also used by other services. */
+    /** Finds a ticket by its key, e.g. WORK-004 or work-4. Also used by other services. */
     fun findTicket(key: String): Ticket {
         val match = KEY_PATTERN.matchEntire(key.uppercase()) ?: throw InvalidRequestException("Malformed ticket key: $key")
         val (categoryKey, number) = match.destructured

@@ -32,14 +32,14 @@ class PlanViewModelTest {
     private val today = LocalDate.of(2026, 10, 26)
     private val tomorrow = today.plusDays(1)
 
-    private val endpoints = ticket("BUFFER-004", "Endpoints", TicketStatus.TODO, estimate = 120)
-    private val android = ticket("BUFFER-029", "Plan screen", TicketStatus.IN_PROGRESS, estimate = 120)
-    private val resume = ticket("APPLE-002", "Draft a resume", TicketStatus.TODO, estimate = 120)
-    private val unemployment = ticket("APPLE-003", "Apply for unemployment", TicketStatus.DONE, estimate = 30)
+    private val report = ticket("WORK-004", "Write report", TicketStatus.TODO, estimate = 120)
+    private val budget = ticket("WORK-029", "Review budget", TicketStatus.IN_PROGRESS, estimate = 120)
+    private val garage = ticket("HOME-002", "Clean the garage", TicketStatus.TODO, estimate = 120)
+    private val bill = ticket("HOME-003", "Pay electric bill", TicketStatus.DONE, estimate = 30)
 
     private val api = FakeApi(
-        pool = listOf(endpoints, android, resume),
-        plans = mutableMapOf(tomorrow to listOf(android, unemployment), today to listOf(resume)),
+        pool = listOf(report, budget, garage),
+        plans = mutableMapOf(tomorrow to listOf(budget, bill), today to listOf(garage)),
     )
 
     @BeforeTest
@@ -56,10 +56,10 @@ class PlanViewModelTest {
 
         assertEquals(PlanDay.TOMORROW, state.day)
         assertEquals(tomorrow, state.date)
-        assertEquals(setOf("BUFFER-029", "APPLE-003"), state.selected)
-        // APPLE-003 is DONE, so not in the pool, but stays visible because it's picked
+        assertEquals(setOf("WORK-029", "HOME-003"), state.selected)
+        // HOME-003 is DONE, so not in the pool, but stays visible because it's picked
         assertEquals(
-            listOf("Applying" to listOf("APPLE-002", "APPLE-003"), "Buffer" to listOf("BUFFER-004", "BUFFER-029")),
+            listOf("Home" to listOf("HOME-002", "HOME-003"), "Work" to listOf("WORK-004", "WORK-029")),
             state.groups.map { group -> group.categoryName to group.tickets.map { it.key } },
         )
         assertFalse(state.hasChanges)
@@ -69,24 +69,24 @@ class PlanViewModelTest {
     fun `ticking and unticking tracks whether there's anything to save`() {
         val viewModel = viewModel()
 
-        viewModel.toggle("BUFFER-004")
+        viewModel.toggle("WORK-004")
         assertTrue(viewModel.state.value.hasChanges)
         assertEquals(150 + 120, viewModel.state.value.selectedEstimateMinutes) // 2h + 30m + 2h
 
-        viewModel.toggle("BUFFER-004")
+        viewModel.toggle("WORK-004")
         assertFalse(viewModel.state.value.hasChanges)
     }
 
     @Test
     fun `save sends exactly the ticked keys for the shown day`() {
         val viewModel = viewModel()
-        viewModel.toggle("APPLE-003")  // untick
-        viewModel.toggle("BUFFER-004") // tick
+        viewModel.toggle("HOME-003")  // untick
+        viewModel.toggle("WORK-004") // tick
 
         viewModel.save()
 
         assertEquals(tomorrow.toString(), api.lastSavedDate)
-        assertEquals(setOf("BUFFER-029", "BUFFER-004"), api.lastSavedKeys)
+        assertEquals(setOf("WORK-029", "WORK-004"), api.lastSavedKeys)
         val state = viewModel.state.value
         assertFalse(state.hasChanges)
         assertEquals("Plan saved", state.message)
@@ -100,20 +100,20 @@ class PlanViewModelTest {
 
         val state = viewModel.state.value
         assertEquals(today, state.date)
-        assertEquals(setOf("APPLE-002"), state.selected)
+        assertEquals(setOf("HOME-002"), state.selected)
     }
 
     @Test
     fun `a failed save keeps the ticks so nothing is lost`() {
         val viewModel = viewModel()
-        viewModel.toggle("BUFFER-004")
+        viewModel.toggle("WORK-004")
         api.failNextSave = IOException("offline")
 
         viewModel.save()
 
         val state = viewModel.state.value
         assertEquals("Can't reach the server", state.error)
-        assertTrue("BUFFER-004" in state.selected)
+        assertTrue("WORK-004" in state.selected)
         assertTrue(state.hasChanges)
         assertNull(state.message)
     }
@@ -164,8 +164,8 @@ class PlanViewModelTest {
         }
 
         override suspend fun categories() = listOf(
-            CategoryResponse("APPLE", "Applying"),
-            CategoryResponse("BUFFER", "Buffer"),
+            CategoryResponse("HOME", "Home"),
+            CategoryResponse("WORK", "Work"),
         )
 
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse =
