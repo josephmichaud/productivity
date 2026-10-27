@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.josephmichaud.productivity.desktop.api.ApiClient
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -24,11 +25,12 @@ data class DayState(
     val date: LocalDate,
     val picks: List<TicketGroup> = emptyList(),   // today's plan
     val upNext: List<TicketGroup> = emptyList(),  // To-Do and In Progress, minus today's picks
+    val updating: Set<String> = emptySet(),       // keys of tickets with a status change in flight
     val loading: Boolean = false,
     val error: String? = null,
 )
 
-/** Today's picks, plus the To-Do and In Progress pool as "up next". Read-only for now. */
+/** Today's picks, plus the To-Do and In Progress pool as "up next", with each ticket's status changeable. */
 class DayViewModel(
     private val api: BufferApi = ApiClient.api,
     private val today: () -> LocalDate = { LocalDate.now() },
@@ -72,6 +74,26 @@ class DayViewModel(
             }
         }
     }
+
+    /** Changes a ticket's status on the server, then reloads so both lists reflect it. */
+    fun setStatus(key: String, status: TicketStatus) {
+        if (key in _state.value.updating || ticket(key)?.status == status) return
+        _state.update { it.copy(updating = it.updating + key, error = null) }
+        viewModelScope.launch {
+            try {
+                api.updateStatus(key, UpdateStatusRequest(status))
+                _state.update { it.copy(updating = it.updating - key) }
+                refresh()
+            } catch (e: IOException) {
+                _state.update { it.copy(updating = it.updating - key, error = "Can't reach the server") }
+            } catch (e: HttpException) {
+                _state.update { it.copy(updating = it.updating - key, error = "Couldn't update $key (${e.code()})") }
+            }
+        }
+    }
+
+    private fun ticket(key: String): TicketResponse? =
+        _state.value.let { it.picks + it.upNext }.flatMap { it.tickets }.firstOrNull { it.key == key }
 
     /** Sections by category name, keeping the server's ticket order within each. */
     private fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, String>): List<TicketGroup> =

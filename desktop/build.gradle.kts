@@ -19,6 +19,7 @@ dependencies {
 
     implementation(compose.desktop.currentOs)
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
+    implementation("org.jetbrains.compose.material:material-icons-core:1.7.3") // not bundled with material3
     implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0")
     // Dispatchers.Main for desktop (the Swing UI thread), which ViewModels update state on
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")

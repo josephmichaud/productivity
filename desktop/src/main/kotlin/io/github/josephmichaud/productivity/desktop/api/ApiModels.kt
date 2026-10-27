@@ -17,6 +17,12 @@ data class TicketResponse(
     val estimateMinutes: Int? = null,
 )
 
+/** PATCH body that changes only a ticket's status; the server leaves every other field as it is. */
+@Serializable
+data class UpdateStatusRequest(
+    val status: TicketStatus,
+)
+
 @Serializable
 data class PlanEntryResponse(
     val date: String, // ISO date, e.g. 2026-10-27
