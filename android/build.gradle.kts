@@ -13,7 +13,11 @@ val apiBaseUrl: String = localProperties.getProperty("buffer.apiBaseUrl") ?: "ht
 
 android {
     namespace = "io.github.josephmichaud.productivity.android"
-    compileSdk = 37
+    // Written with the minor version so the requested platform is "android-37.0", the name the
+    // Android 17 package is installed under; IntelliJ's Android plugin looks for that exact name
+    compileSdk {
+        version = release(37) { minorApiLevel = 0 }
+    }
 
     defaultConfig {
         applicationId = "io.github.josephmichaud.productivity.android"
