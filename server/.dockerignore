@@ -1,0 +1,4 @@
+# Docker only gets the built jar. In particular, config/ (the local API token) never enters the
+# build context, so it can't end up in an image.
+*
+!build/libs/server.jar

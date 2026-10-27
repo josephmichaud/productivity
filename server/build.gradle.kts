@@ -65,3 +65,8 @@ allOpen {
 tasks.withType<Test> {
     useJUnitPlatform()
 }
+
+// A fixed name, so the Dockerfile always finds the jar: build/libs/server.jar
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    archiveFileName.set("server.jar")
+}

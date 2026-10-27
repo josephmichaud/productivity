@@ -1,0 +1,40 @@
+# Runs the packaged server image the way a host would, against its own fresh PostgreSQL.
+# Separate from compose.yaml (the dev database), with its own data and port, so both can run at once.
+#
+#   ./gradlew :server:bootJar
+#   BUFFER_API_TOKEN=... docker compose -f compose.prod.yaml up --build     (from server/)
+#
+# Then the API is at http://localhost:8081.
+name: buffer-prod
+
+services:
+  db:
+    image: 'postgres:18'
+    environment:
+      - 'POSTGRES_DB=buffer'
+      - 'POSTGRES_USER=buffer'
+      - 'POSTGRES_PASSWORD=prod-test'
+    volumes:
+      - 'pgdata:/var/lib/postgresql'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U buffer -d buffer']
+      interval: 2s
+      retries: 30
+
+  app:
+    build: .
+    image: 'buffer-server:local'
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: 'jdbc:postgresql://db:5432/buffer'
+      SPRING_DATASOURCE_USERNAME: 'buffer'
+      SPRING_DATASOURCE_PASSWORD: 'prod-test'
+      BUFFER_API_TOKEN: '${BUFFER_API_TOKEN:?Set BUFFER_API_TOKEN to the API token}'
+      BUFFER_TIME_ZONE: 'America/New_York'
+    ports:
+      - '127.0.0.1:8081:8080'
+
+volumes:
+  pgdata:
