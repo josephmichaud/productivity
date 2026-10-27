@@ -2,7 +2,9 @@ package io.github.josephmichaud.productivity.desktop.api
 
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
@@ -34,21 +36,31 @@ interface BufferApi {
 }
 
 /**
- * Builds the API client. validateEagerly checks every method's signature up front, so a mistake
- * fails here (and in ApiClientTest) instead of on the first call from a screen.
+ * Builds the API client. Every request carries "Authorization: Bearer <apiToken>", which the server
+ * requires. validateEagerly checks every method's signature up front, so a mistake fails here
+ * (and in ApiClientTest) instead of on the first call from a screen.
  */
-internal fun createBufferApi(baseUrl: String, json: Json): BufferApi = Retrofit.Builder()
+internal fun createBufferApi(baseUrl: String, json: Json, apiToken: String): BufferApi = Retrofit.Builder()
     .baseUrl(baseUrl)
+    .client(OkHttpClient.Builder().addInterceptor(bearerToken(apiToken)).build())
     .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
     .validateEagerly(true)
     .build()
     .create(BufferApi::class.java)
 
+/** Adds the API token to every outgoing request. */
+private fun bearerToken(apiToken: String) = Interceptor { chain ->
+    chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiToken").build())
+}
+
 object ApiClient {
     /** The local server by default; run with -Dbuffer.apiBaseUrl=... to point elsewhere. */
     private val baseUrl: String = System.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
 
+    /** From -Dbuffer.apiToken (set from local.properties by the build), or the BUFFER_API_TOKEN environment variable. */
+    private val apiToken: String = System.getProperty("buffer.apiToken") ?: System.getenv("BUFFER_API_TOKEN") ?: ""
+
     internal val json = Json { ignoreUnknownKeys = true }
 
-    val api: BufferApi = createBufferApi(baseUrl, json)
+    val api: BufferApi = createBufferApi(baseUrl, json, apiToken)
 }

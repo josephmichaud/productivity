@@ -44,3 +44,6 @@ local.properties
 
 ### JVM heap dumps (written when a build runs out of memory) ###
 *.hprof
+
+### Local server settings (contains the API token) ###
+/server/config/

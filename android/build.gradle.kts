@@ -10,6 +10,9 @@ val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 val apiBaseUrl: String = localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
+// The server's API token, from the git-ignored local.properties. Built into the app, which is fine
+// for an app only installed on my own phone.
+val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
 
 android {
     namespace = "io.github.josephmichaud.productivity.android"
@@ -29,6 +32,7 @@ android {
         // Default: the PC's server through `adb reverse tcp:8080 tcp:8080`, which works for a phone
         // and an emulator alike. Override with buffer.apiBaseUrl in local.properties.
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "API_TOKEN", "\"$apiToken\"")
     }
 
     buildFeatures {
@@ -69,4 +73,5 @@ dependencies {
 
     testImplementation(kotlin("test-junit")) // kotlin.test on JUnit 4, which Android unit tests run on
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0") // same version the app resolves
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0") // same version as the app's OkHttp
 }

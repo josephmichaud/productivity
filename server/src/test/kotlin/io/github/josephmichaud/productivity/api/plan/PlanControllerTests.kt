@@ -1,5 +1,6 @@
 package io.github.josephmichaud.productivity.api.plan
 
+import io.github.josephmichaud.productivity.api.ApiTokenTestConfiguration
 import io.github.josephmichaud.productivity.api.TestcontainersConfiguration
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -14,7 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.assertj.MockMvcTester
 import org.springframework.transaction.annotation.Transactional
 
-@Import(TestcontainersConfiguration::class)
+@Import(TestcontainersConfiguration::class, ApiTokenTestConfiguration::class)
 @SpringBootTest
 @AutoConfigureMockMvc
 @Transactional // each test's data is rolled back afterwards

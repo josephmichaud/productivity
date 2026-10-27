@@ -1,9 +1,17 @@
+import java.util.Properties
+
 plugins {
     kotlin("jvm")
     kotlin("plugin.compose")
     kotlin("plugin.serialization")
     id("org.jetbrains.compose")   // Compose for Desktop: dependencies, `run` and packaging tasks
 }
+
+// The server's API token, from the git-ignored local.properties (shared with the Android app)
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
 
 kotlin {
     jvmToolchain(25)
@@ -30,6 +38,7 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0") // same version as the app's OkHttp
 }
 
 tasks.test {
@@ -43,5 +52,8 @@ compose.desktop {
         // not whatever Java happens to be on the PATH
         javaHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
             .get().metadata.installationPath.asFile.absolutePath
+        // Passes the API token to the app (read in ApiClient). Packaged builds will include it too,
+        // which is fine for an app only installed on my own PC.
+        if (apiToken.isNotBlank()) jvmArgs("-Dbuffer.apiToken=$apiToken")
     }
 }

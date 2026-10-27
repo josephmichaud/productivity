@@ -3,7 +3,9 @@ package io.github.josephmichaud.productivity.android.api
 import io.github.josephmichaud.productivity.android.BuildConfig
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import kotlinx.serialization.json.Json
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
@@ -39,18 +41,25 @@ interface BufferApi {
 }
 
 /**
- * Builds the API client. validateEagerly checks every method's signature up front, so a mistake
- * fails here (and in ApiClientTest) instead of on the first call from a screen.
+ * Builds the API client. Every request carries "Authorization: Bearer <apiToken>", which the server
+ * requires. validateEagerly checks every method's signature up front, so a mistake fails here
+ * (and in ApiClientTest) instead of on the first call from a screen.
  */
-internal fun createBufferApi(baseUrl: String, json: Json): BufferApi = Retrofit.Builder()
+internal fun createBufferApi(baseUrl: String, json: Json, apiToken: String): BufferApi = Retrofit.Builder()
     .baseUrl(baseUrl)
+    .client(OkHttpClient.Builder().addInterceptor(bearerToken(apiToken)).build())
     .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
     .validateEagerly(true)
     .build()
     .create(BufferApi::class.java)
 
+/** Adds the API token to every outgoing request. */
+private fun bearerToken(apiToken: String) = Interceptor { chain ->
+    chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer $apiToken").build())
+}
+
 object ApiClient {
     internal val json = Json { ignoreUnknownKeys = true }
 
-    val api: BufferApi = createBufferApi(BuildConfig.API_BASE_URL, json)
+    val api: BufferApi = createBufferApi(BuildConfig.API_BASE_URL, json, BuildConfig.API_TOKEN)
 }
