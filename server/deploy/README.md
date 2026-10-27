@@ -1,0 +1,81 @@
+# Deploying the server
+
+The hosted server runs on Google Cloud Run, with its database on Neon.
+
+| Piece | Where |
+|---|---|
+| Server | Cloud Run service `buffer-server`, project `buffer-productivity-app`, region `us-east4` (Virginia) |
+| Address | https://buffer-server-227129184881.us-east4.run.app |
+| Database | Neon project `buffer`, PostgreSQL 18, AWS `us-east-1` (Virginia), database `neondb` |
+| Docker images | Artifact Registry repository `buffer` in `us-east4`, tagged with the commit they were built from |
+| Secrets | Secret Manager: `buffer-api-token`, `buffer-db-password` |
+| Server's account | `buffer-server@buffer-productivity-app.iam.gserviceaccount.com`, which can only read those two secrets |
+
+Both the server and the database sleep when unused, so the first request after a quiet spell takes
+about 15 seconds while they start. Flyway applies any new migrations each time the server starts.
+
+## Deploy
+
+Commit first, then from the repo root:
+
+```powershell
+.\server\deploy\deploy.ps1
+```
+
+It runs the server tests, builds the jar and the image, uploads the image and deploys it.
+`-SkipTests` skips the tests; `-AllowDirty` deploys uncommitted changes (the image tag then ends in
+`-dirty`).
+
+## Logs
+
+In the Cloud Console: Cloud Run > `buffer-server` > Logs. Or from a terminal:
+
+```powershell
+gcloud run services logs read buffer-server --region us-east4 --limit 50
+```
+
+## Roll back
+
+Each deploy creates a new revision. To send all traffic back to an earlier one:
+
+```powershell
+gcloud run revisions list --service buffer-server --region us-east4
+gcloud run services update-traffic buffer-server --region us-east4 --to-revisions REVISION=100
+```
+
+Images older than a week are deleted, but the newest three builds are always kept
+(`image-cleanup-policy.json`).
+
+## One-time setup
+
+Already done for `buffer-productivity-app`; this is how to recreate it.
+
+1. Create a Google Cloud project with billing and a budget alert, then install the gcloud CLI and run
+   `gcloud init`.
+2. Turn on the services:
+   ```powershell
+   gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+   ```
+3. Create the image repository, its cleanup policy, and let Docker upload to it:
+   ```powershell
+   gcloud artifacts repositories create buffer --repository-format=docker --location=us-east4
+   gcloud artifacts repositories set-cleanup-policies buffer --location=us-east4 --policy=server\deploy\image-cleanup-policy.json --no-dry-run
+   gcloud auth configure-docker us-east4-docker.pkg.dev
+   ```
+4. Create a Neon project (PostgreSQL 18, AWS US East). Copy `cloud-run.env.example.yaml` to
+   `cloud-run.env.yaml` and fill in the host, database and username from its connection string.
+5. Create the secrets, in `us-east4`. In Secret Manager in the Cloud Console:
+   - `buffer-db-password`: the password from the Neon connection string
+   - `buffer-api-token`: a long random value, different from the local token. The apps' release
+     builds need the same value.
+6. Create the server's account and let it read the secrets:
+   ```powershell
+   gcloud iam service-accounts create buffer-server --display-name="Buffer server (Cloud Run)"
+   gcloud secrets add-iam-policy-binding buffer-api-token --member=serviceAccount:buffer-server@buffer-productivity-app.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+   gcloud secrets add-iam-policy-binding buffer-db-password --member=serviceAccount:buffer-server@buffer-productivity-app.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+   ```
+7. Run `deploy.ps1` once, then let the apps reach the server without a Google sign-in. The API token
+   is what guards everything except `/actuator/health`.
+   ```powershell
+   gcloud run services add-iam-policy-binding buffer-server --region=us-east4 --member=allUsers --role=roles/run.invoker
+   ```

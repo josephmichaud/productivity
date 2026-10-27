@@ -47,3 +47,6 @@ local.properties
 
 ### Local server settings (contains the API token) ###
 /server/config/
+
+### Cloud Run settings (database address and username) ###
+/server/deploy/cloud-run.env.yaml
