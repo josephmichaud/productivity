@@ -9,10 +9,21 @@ plugins {
 val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
-val apiBaseUrl: String = localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
-// The server's API token, from the git-ignored local.properties. Built into the app, which is fine
-// for an app only installed on my own phone.
-val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
+// Release builds talk to the hosted server. The API tokens come from the git-ignored local.properties
+// and are built into the app, which is fine for an app only installed on my own phone.
+val releaseApiBaseUrl: String = providers.gradleProperty("buffer.release.apiBaseUrl").get()
+val releaseApiToken: String = localProperties.getProperty("buffer.release.apiToken") ?: ""
+// Debug builds talk to the PC's server, or to the hosted one with buffer.server=hosted in local.properties
+val devServer: String = localProperties.getProperty("buffer.server") ?: "local"
+require(devServer == "local" || devServer == "hosted") {
+    "buffer.server in local.properties must be local or hosted, not \"$devServer\""
+}
+val apiBaseUrl: String =
+    if (devServer == "hosted") releaseApiBaseUrl
+    else localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
+val apiToken: String =
+    if (devServer == "hosted") releaseApiToken
+    else localProperties.getProperty("buffer.apiToken") ?: ""
 
 android {
     namespace = "io.github.josephmichaud.productivity.android"
@@ -33,6 +44,31 @@ android {
         // and an emulator alike. Override with buffer.apiBaseUrl in local.properties.
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         buildConfigField("String", "API_TOKEN", "\"$apiToken\"")
+    }
+
+    // The release signing key, from local.properties. Without it, release builds come out unsigned
+    // and can't be installed.
+    signingConfigs {
+        localProperties.getProperty("buffer.release.storeFile")?.let { path ->
+            create("release") {
+                storeFile = file(path)
+                storePassword = localProperties.getProperty("buffer.release.storePassword")
+                keyAlias = localProperties.getProperty("buffer.release.keyAlias")
+                keyPassword = localProperties.getProperty("buffer.release.keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        // A separate app ("Buffer Dev") so it can sit next to the release build on the same phone
+        debug {
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
+            buildConfigField("String", "API_TOKEN", "\"$releaseApiToken\"")
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {

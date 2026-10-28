@@ -46,6 +46,24 @@ gcloud run services update-traffic buffer-server --region us-east4 --to-revision
 Images older than a week are deleted, but the newest three builds are always kept
 (`image-cleanup-policy.json`).
 
+## Apps
+
+Release builds talk to the hosted server; development builds (Android debug, desktop `run`) talk to
+the local one. To point development builds at the hosted server (and your real tickets), set
+`buffer.server=hosted` in `local.properties` and run again; `buffer.server=local` switches back.
+
+- The hosted address is `buffer.release.apiBaseUrl` in `gradle.properties`.
+- The hosted API token (`buffer.release.apiToken`) and the Android signing key settings
+  (`buffer.release.storeFile`, `storePassword`, `keyAlias`, `keyPassword`) are in the git-ignored
+  `local.properties`. The token is the same value as the `buffer-api-token` secret.
+- Android: `.\gradlew :android:assembleRelease` makes `android/build/outputs/apk/release/android-release.apk`.
+  Debug builds install as a separate app, "Buffer Dev".
+- Desktop: `.\gradlew :desktop:createDistributable` makes the app under
+  `desktop/build/compose/binaries/main/app/`.
+
+Keep a backup of the signing key: an Android app signed with a different key can't update it, only
+replace it.
+
 ## One-time setup
 
 Already done for `buffer-productivity-app`; this is how to recreate it.

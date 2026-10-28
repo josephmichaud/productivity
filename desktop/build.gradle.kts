@@ -12,6 +12,14 @@ val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
+// The packaged app talks to the hosted server instead, with its own token
+val releaseApiBaseUrl: String = providers.gradleProperty("buffer.release.apiBaseUrl").get()
+val releaseApiToken: String = localProperties.getProperty("buffer.release.apiToken") ?: ""
+// `run` talks to the local server, or to the hosted one with buffer.server=hosted in local.properties
+val devServer: String = localProperties.getProperty("buffer.server") ?: "local"
+require(devServer == "local" || devServer == "hosted") {
+    "buffer.server in local.properties must be local or hosted, not \"$devServer\""
+}
 
 kotlin {
     jvmToolchain(25)
@@ -52,8 +60,20 @@ compose.desktop {
         // not whatever Java happens to be on the PATH
         javaHome = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
             .get().metadata.installationPath.asFile.absolutePath
-        // Passes the API token to the app (read in ApiClient). Packaged builds will include it too,
-        // which is fine for an app only installed on my own PC.
-        if (apiToken.isNotBlank()) jvmArgs("-Dbuffer.apiToken=$apiToken")
+        // Points the packaged app at the hosted server (read in ApiClient). The token is built into
+        // the package, which is fine for an app only installed on my own PC.
+        jvmArgs("-Dbuffer.apiBaseUrl=$releaseApiBaseUrl")
+        if (releaseApiToken.isNotBlank()) jvmArgs("-Dbuffer.apiToken=$releaseApiToken")
+    }
+}
+
+// On the local server, `run` swaps the hosted settings for the local server (ApiClient's default
+// address) and the local token. Compose only adds `run` after this script, hence the match.
+if (devServer == "local") {
+    tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
+        val devJvmArgs = if (apiToken.isNotBlank()) listOf("-Dbuffer.apiToken=$apiToken") else emptyList()
+        doFirst {
+            jvmArgs = jvmArgs.orEmpty().filterNot { it.startsWith("-Dbuffer.") } + devJvmArgs
+        }
     }
 }
