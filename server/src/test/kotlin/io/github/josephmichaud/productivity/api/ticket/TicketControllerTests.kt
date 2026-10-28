@@ -55,6 +55,14 @@ class TicketControllerTests {
     }
 
     @Test
+    fun `create accepts the BUG type, which the database allows`() {
+        val result = post("""{"name": "Fix login crash", "category": "WORK", "type": "BUG"}""")
+
+        assertThat(result).hasStatus(HttpStatus.CREATED)
+            .bodyJson().extractingPath("$.type").isEqualTo("BUG")
+    }
+
+    @Test
     fun `create numbers tickets separately per category`() {
         post("""{"name": "First", "category": "WORK"}""")
         post("""{"name": "Second", "category": "WORK"}""")
