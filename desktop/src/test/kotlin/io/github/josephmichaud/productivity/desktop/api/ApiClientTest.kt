@@ -36,4 +36,9 @@ class ApiClientTest {
 
         assertEquals("Bearer secret-token", server.takeRequest().getHeader("Authorization"))
     }
+
+    @Test
+    fun `waits long enough for the hosted server to wake up`() {
+        assertEquals(30_000, createHttpClient("token").readTimeoutMillis)
+    }
 }

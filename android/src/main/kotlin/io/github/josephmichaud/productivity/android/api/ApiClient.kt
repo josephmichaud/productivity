@@ -14,6 +14,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
+import java.time.Duration
 
 /**
  * Calls to the Buffer server.
@@ -47,11 +48,20 @@ interface BufferApi {
  */
 internal fun createBufferApi(baseUrl: String, json: Json, apiToken: String): BufferApi = Retrofit.Builder()
     .baseUrl(baseUrl)
-    .client(OkHttpClient.Builder().addInterceptor(bearerToken(apiToken)).build())
+    .client(createHttpClient(apiToken))
     .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
     .validateEagerly(true)
     .build()
     .create(BufferApi::class.java)
+
+/**
+ * Waits up to 30 seconds for an answer, not OkHttp's default 10: the hosted server sleeps when
+ * unused and takes about 15 seconds to start on the first request.
+ */
+internal fun createHttpClient(apiToken: String): OkHttpClient = OkHttpClient.Builder()
+    .addInterceptor(bearerToken(apiToken))
+    .readTimeout(Duration.ofSeconds(30))
+    .build()
 
 /** Adds the API token to every outgoing request. */
 private fun bearerToken(apiToken: String) = Interceptor { chain ->
