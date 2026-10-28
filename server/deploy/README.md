@@ -16,7 +16,13 @@ about 15 seconds while they start. Flyway applies any new migrations each time t
 
 ## Deploy
 
-Commit first, then from the repo root:
+Pushing to `main` deploys automatically: once the GitHub build check passes, its deploy job builds
+the image from the tested jar, tags it with the commit and points Cloud Run at it. It only swaps
+the image, so the server's settings and secrets stay as `deploy.ps1` last set them. GitHub signs in
+to Google Cloud as `github-deployer` with no stored key (see `setup-github-deploys.ps1`).
+
+To deploy by hand (for example to change settings, or if GitHub is down), commit first, then from
+the repo root:
 
 ```powershell
 .\server\deploy\deploy.ps1
@@ -104,3 +110,5 @@ Already done for `buffer-productivity-app`; this is how to recreate it.
    ```powershell
    gcloud run services add-iam-policy-binding buffer-server --region=us-east4 --member=allUsers --role=roles/run.invoker
    ```
+8. Let GitHub deploy: run `.\server\deploy\setup-github-deploys.ps1` once. It creates
+   `github-deployer` and lets runs from this repository's `main` branch act as it.
