@@ -71,5 +71,16 @@ private fun bearerToken(apiToken: String) = Interceptor { chain ->
 object ApiClient {
     internal val json = Json { ignoreUnknownKeys = true }
 
-    val api: BufferApi = createBufferApi(BuildConfig.API_BASE_URL, json, BuildConfig.API_TOKEN)
+    private var baseUrl = BuildConfig.API_BASE_URL
+    private var apiToken = BuildConfig.API_TOKEN
+    private val lazyApi = lazy { createBufferApi(baseUrl, json, apiToken) }
+
+    val api: BufferApi by lazyApi
+
+    /** Picks another server; only has an effect before [api] is first used (see DevServer). */
+    fun useServer(baseUrl: String, apiToken: String) {
+        if (lazyApi.isInitialized()) return
+        this.baseUrl = baseUrl
+        this.apiToken = apiToken
+    }
 }

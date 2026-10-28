@@ -2,7 +2,7 @@
   <configuration default="false" name="Server" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot">
     <option name="ACTIVE_PROFILES" value="dev" />
     <module name="productivity.server.main" />
-    <option name="SPRING_BOOT_MAIN_CLASS" value="io.github.josephmichaud.productivity.api.ProductivityApiApplicationKt" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="io.github.josephmichaud.productivity.api.ProductivityApiApplication" />
     <option name="WORKING_DIRECTORY" value="file://$PROJECT_DIR$/server" />
     <method v="2">
       <option name="Make" enabled="true" />

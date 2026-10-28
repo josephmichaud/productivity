@@ -13,17 +13,18 @@ val localProperties = Properties().apply {
 // and are built into the app, which is fine for an app only installed on my own phone.
 val releaseApiBaseUrl: String = providers.gradleProperty("buffer.release.apiBaseUrl").get()
 val releaseApiToken: String = localProperties.getProperty("buffer.release.apiToken") ?: ""
-// Debug builds talk to the PC's server, or to the hosted one with buffer.server=hosted in local.properties
-val devServer: String = localProperties.getProperty("buffer.server") ?: "local"
+// The PC's server, for debug builds
+val localApiBaseUrl: String = localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
+val localApiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
+// Which server debug builds use unless the run configuration picks one when launching (see
+// DevServer): -Pbuffer.server, else buffer.server in local.properties, else local
+val devServer: String = providers.gradleProperty("buffer.server").orNull
+    ?: localProperties.getProperty("buffer.server") ?: "local"
 require(devServer == "local" || devServer == "hosted") {
-    "buffer.server in local.properties must be local or hosted, not \"$devServer\""
+    "buffer.server must be local or hosted, not \"$devServer\""
 }
-val apiBaseUrl: String =
-    if (devServer == "hosted") releaseApiBaseUrl
-    else localProperties.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
-val apiToken: String =
-    if (devServer == "hosted") releaseApiToken
-    else localProperties.getProperty("buffer.apiToken") ?: ""
+val apiBaseUrl: String = if (devServer == "hosted") releaseApiBaseUrl else localApiBaseUrl
+val apiToken: String = if (devServer == "hosted") releaseApiToken else localApiToken
 
 // The commit a build came from, shown in the app's version (Settings > Apps > Buffer) so it's clear
 // what's installed. "-dirty" means the build also had uncommitted changes.
@@ -79,10 +80,19 @@ android {
         // A separate app ("Buffer Dev") so it can sit next to the release build on the same phone
         debug {
             applicationIdSuffix = ".debug"
+            // Both servers, so Buffer Dev can switch between them when launched (see DevServer)
+            buildConfigField("String", "LOCAL_API_BASE_URL", "\"$localApiBaseUrl\"")
+            buildConfigField("String", "LOCAL_API_TOKEN", "\"$localApiToken\"")
+            buildConfigField("String", "HOSTED_API_BASE_URL", "\"$releaseApiBaseUrl\"")
+            buildConfigField("String", "HOSTED_API_TOKEN", "\"$releaseApiToken\"")
         }
         release {
             buildConfigField("String", "API_BASE_URL", "\"$releaseApiBaseUrl\"")
             buildConfigField("String", "API_TOKEN", "\"$releaseApiToken\"")
+            // Release builds can't switch servers, so they don't carry the local one
+            listOf("LOCAL_API_BASE_URL", "LOCAL_API_TOKEN", "HOSTED_API_BASE_URL", "HOSTED_API_TOKEN").forEach {
+                buildConfigField("String", it, "\"\"")
+            }
             signingConfig = signingConfigs.findByName("release")
         }
     }

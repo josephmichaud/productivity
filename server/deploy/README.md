@@ -48,9 +48,11 @@ Images older than a week are deleted, but the newest three builds are always kep
 
 ## Apps
 
-Release builds talk to the hosted server; development builds (Android debug, desktop `run`) talk to
-the local one. To point development builds at the hosted server (and your real tickets), set
-`buffer.server=hosted` in `local.properties` and run again; `buffer.server=local` switches back.
+Release builds talk to the hosted server. Development builds can use either: pick "(local)" or
+"(hosted)" in the run configurations ("Buffer Dev on phone", "Desktop (hot reload)"). Buffer Dev
+remembers the last choice when opened from the home screen. Without a choice, they use
+`buffer.server` in `local.properties` (`local` or `hosted`, default `local`), which also accepts
+`-Pbuffer.server=...` on the command line. "Hosted" means your real tickets.
 
 - The hosted address is `buffer.release.apiBaseUrl` in `gradle.properties`.
 - The hosted API token (`buffer.release.apiToken`) and the Android signing key settings

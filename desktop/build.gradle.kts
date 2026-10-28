@@ -15,11 +15,13 @@ val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
 // The packaged app talks to the hosted server instead, with its own token
 val releaseApiBaseUrl: String = providers.gradleProperty("buffer.release.apiBaseUrl").get()
 val releaseApiToken: String = localProperties.getProperty("buffer.release.apiToken") ?: ""
-// Development runs (`run`, and `hotRun` for Compose Hot Reload) talk to the local server, or to the
-// hosted one with buffer.server=hosted in local.properties
-val devServer: String = localProperties.getProperty("buffer.server") ?: "local"
+// Development runs (`run`, and `hotRun` for Compose Hot Reload) talk to the local or the hosted
+// server: -Pbuffer.server (the run configurations set it), else buffer.server in local.properties,
+// else local
+val devServer: String = providers.gradleProperty("buffer.server").orNull
+    ?: localProperties.getProperty("buffer.server") ?: "local"
 require(devServer == "local" || devServer == "hosted") {
-    "buffer.server in local.properties must be local or hosted, not \"$devServer\""
+    "buffer.server must be local or hosted, not \"$devServer\""
 }
 val devJvmArgs: List<String> =
     if (devServer == "hosted") listOfNotNull(
