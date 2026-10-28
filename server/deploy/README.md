@@ -58,6 +58,11 @@ the local one. To point development builds at the hosted server (and your real t
   `local.properties`. The token is the same value as the `buffer-api-token` secret.
 - Android: `.\gradlew :android:assembleRelease` makes `android/build/outputs/apk/release/android-release.apk`.
   Debug builds install as a separate app, "Buffer Dev".
+- To update the phone, double-click `install-phone.cmd` in the repo root: it builds the release app
+  and installs it over Wi-Fi, keeping its data. Pair the phone once first: turn on Settings >
+  Developer options > Wireless debugging (same Wi-Fi as the PC), then in Android Studio use Device
+  Manager > Pair Devices Using Wi-Fi and scan the QR code from the phone. After that, the phone only
+  needs Wireless debugging switched on.
 - Desktop: `.\gradlew :desktop:createDistributable` makes the app under
   `desktop/build/compose/binaries/main/app/`.
 

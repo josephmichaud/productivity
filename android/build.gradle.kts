@@ -25,6 +25,22 @@ val apiToken: String =
     if (devServer == "hosted") releaseApiToken
     else localProperties.getProperty("buffer.apiToken") ?: ""
 
+// The commit a build came from, shown in the app's version (Settings > Apps > Buffer) so it's clear
+// what's installed. "-dirty" means the build also had uncommitted changes.
+val gitCommit: String = run {
+    fun git(vararg args: String): String = providers.exec {
+        commandLine("git", *args)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+
+    val commit = git("rev-parse", "--short", "HEAD")
+    when {
+        commit.isEmpty() -> "unknown"
+        git("status", "--porcelain").isNotEmpty() -> "$commit-dirty"
+        else -> commit
+    }
+}
+
 android {
     namespace = "io.github.josephmichaud.productivity.android"
     // Written with the minor version so the requested platform is "android-37.0", the name the
@@ -38,7 +54,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.0.1"
+        versionName = "0.0.1 ($gitCommit)"
 
         // Default: the PC's server through `adb reverse tcp:8080 tcp:8080`, which works for a phone
         // and an emulator alike. Override with buffer.apiBaseUrl in local.properties.

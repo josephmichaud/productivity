@@ -15,11 +15,19 @@ val apiToken: String = localProperties.getProperty("buffer.apiToken") ?: ""
 // The packaged app talks to the hosted server instead, with its own token
 val releaseApiBaseUrl: String = providers.gradleProperty("buffer.release.apiBaseUrl").get()
 val releaseApiToken: String = localProperties.getProperty("buffer.release.apiToken") ?: ""
-// `run` talks to the local server, or to the hosted one with buffer.server=hosted in local.properties
+// Development runs (`run`, and `hotRun` for Compose Hot Reload) talk to the local server, or to the
+// hosted one with buffer.server=hosted in local.properties
 val devServer: String = localProperties.getProperty("buffer.server") ?: "local"
 require(devServer == "local" || devServer == "hosted") {
     "buffer.server in local.properties must be local or hosted, not \"$devServer\""
 }
+val devJvmArgs: List<String> =
+    if (devServer == "hosted") listOfNotNull(
+        "-Dbuffer.apiBaseUrl=$releaseApiBaseUrl",
+        releaseApiToken.takeIf { it.isNotBlank() }?.let { "-Dbuffer.apiToken=$it" },
+    )
+    // ApiClient's default address is the local server
+    else listOfNotNull(apiToken.takeIf { it.isNotBlank() }?.let { "-Dbuffer.apiToken=$it" })
 
 kotlin {
     jvmToolchain(25)
@@ -67,13 +75,19 @@ compose.desktop {
     }
 }
 
-// On the local server, `run` swaps the hosted settings for the local server (ApiClient's default
-// address) and the local token. Compose only adds `run` after this script, hence the match.
-if (devServer == "local") {
-    tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
-        val devJvmArgs = if (apiToken.isNotBlank()) listOf("-Dbuffer.apiToken=$apiToken") else emptyList()
+// Development runs get the development settings instead. Compose only adds these tasks after this
+// script, hence the match.
+tasks.withType<JavaExec>().matching { it.name == "run" || it.name.startsWith("hotRun") }.configureEach {
+    val args = devJvmArgs
+    if (name == "run") {
+        // `run` inherits the packaged app's settings, which Compose sets late, so replace them just
+        // before it starts
         doFirst {
-            jvmArgs = jvmArgs.orEmpty().filterNot { it.startsWith("-Dbuffer.") } + devJvmArgs
+            jvmArgs = jvmArgs.orEmpty().filterNot { it.startsWith("-Dbuffer.") } + args
         }
+    } else {
+        // Hot reload gets none of the app's settings, and writes its arguments to a file before the
+        // task itself starts, so they have to be in place from the beginning
+        jvmArgs(args)
     }
 }
