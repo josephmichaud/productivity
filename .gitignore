@@ -50,3 +50,7 @@ local.properties
 
 ### Cloud Run settings (database address and username) ###
 /server/deploy/cloud-run.env.yaml
+
+### Claude Code ###
+/CLAUDE.md
+/.claude/
