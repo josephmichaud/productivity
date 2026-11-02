@@ -43,7 +43,7 @@ import java.time.format.DateTimeFormatter
 private val dateFormat = DateTimeFormatter.ofPattern("EEEE, MMM d")
 private val indentStep = 32.dp // per level a ticket sits under its parent
 
-/** Today's picks on top, with the To-Do and In Progress pool below as "up next", and a status dropdown on each ticket. */
+/** Today's picks on top, then the To-Do and In Progress pool as "up next", then the Backlog, with a status dropdown on each ticket. */
 @Composable
 fun DayScreen(viewModel: DayViewModel = viewModel { DayViewModel() }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -68,11 +68,17 @@ fun DayScreen(viewModel: DayViewModel = viewModel { DayViewModel() }) {
                 item { Hint("Nothing else in To-Do or In Progress.") }
             }
             groups(state.upNext, keyPrefix = "next", state.updating, viewModel::setStatus)
+
+            section("Backlog")
+            if (state.backlog.isEmpty() && !state.loading) {
+                item { Hint("Nothing in Backlog.") }
+            }
+            groups(state.backlog, keyPrefix = "backlog", state.updating, viewModel::setStatus)
         }
     }
 }
 
-/** Each category's name, then its tickets. [keyPrefix] keeps keys unique between the two sections. */
+/** Each category's name, then its tickets. [keyPrefix] keeps keys unique between the sections. */
 private fun LazyListScope.groups(
     groups: List<TicketGroup>,
     keyPrefix: String,

@@ -91,6 +91,27 @@ class DayViewModelTest {
     }
 
     @Test
+    fun `shows the Backlog by category, nested, without today's picks or finished tickets`() {
+        val api = FakeApi(
+            tickets = listOf(
+                ticket("WORK-035", "Sort old files", TicketStatus.BACKLOG),
+                ticket("WORK-036", "Label the boxes", TicketStatus.BACKLOG, parent = "WORK-035"),
+                ticket("WORK-037", "Book a venue", TicketStatus.BACKLOG),
+                ticket("HOME-004", "Fix the shelf", TicketStatus.BACKLOG),
+                ticket("HOME-003", "Pay electric bill", TicketStatus.DONE),
+            ),
+            plans = mapOf(today to listOf("WORK-037")),
+        )
+
+        val state = DayViewModel(api, today = { today }).state.value
+
+        assertEquals(listOf("Work" to listOf("WORK-037")), state.picks.keysByCategory())
+        assertTrue(state.upNext.isEmpty())
+        assertEquals(listOf("Home" to listOf("HOME-004"), "Work" to listOf("WORK-035", "WORK-036")), state.backlog.keysByCategory())
+        assertEquals(listOf(0, 1), state.backlog.last().rows.map { it.depth })
+    }
+
+    @Test
     fun `refresh after midnight moves to the new day`() {
         val viewModel = viewModel()
 
@@ -136,12 +157,37 @@ class DayViewModelTest {
     }
 
     @Test
-    fun `moving a ticket to Backlog takes it out of up next`() {
+    fun `moving a ticket to Backlog takes it from up next to the Backlog`() {
         val viewModel = viewModel()
 
         viewModel.setStatus("HOME-002", TicketStatus.BACKLOG)
 
-        assertFalse("HOME-002" in viewModel.state.value.upNext.flatMap { it.tickets }.map { it.key })
+        val state = viewModel.state.value
+        assertFalse("HOME-002" in state.upNext.flatMap { it.tickets }.map { it.key })
+        assertEquals(TicketStatus.BACKLOG, state.backlog.ticket("HOME-002").status)
+    }
+
+    @Test
+    fun `moving a ticket out of the Backlog puts it in up next`() {
+        val viewModel = viewModel()
+        viewModel.setStatus("HOME-002", TicketStatus.BACKLOG)
+
+        viewModel.setStatus("HOME-002", TicketStatus.TODO)
+
+        val state = viewModel.state.value
+        assertEquals(TicketStatus.TODO, state.upNext.ticket("HOME-002").status)
+        assertTrue(state.backlog.isEmpty())
+    }
+
+    @Test
+    fun `choosing Backlog for a ticket already there sends nothing`() {
+        val viewModel = viewModel()
+        viewModel.setStatus("HOME-002", TicketStatus.BACKLOG)
+        api.lastUpdate = null
+
+        viewModel.setStatus("HOME-002", TicketStatus.BACKLOG)
+
+        assertNull(api.lastUpdate)
     }
 
     @Test

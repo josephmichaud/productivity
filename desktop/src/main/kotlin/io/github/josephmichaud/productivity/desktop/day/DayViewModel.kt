@@ -29,12 +29,13 @@ data class DayState(
     val date: LocalDate,
     val picks: List<TicketGroup> = emptyList(),   // today's plan
     val upNext: List<TicketGroup> = emptyList(),  // To-Do and In Progress, minus today's picks
+    val backlog: List<TicketGroup> = emptyList(), // Backlog, minus today's picks
     val updating: Set<String> = emptySet(),       // keys of tickets with a status change in flight
     val loading: Boolean = false,
     val error: String? = null,
 )
 
-/** Today's picks, plus the To-Do and In Progress pool as "up next", with each ticket's status changeable. */
+/** Today's picks, the To-Do and In Progress pool as "up next", and the Backlog, with each ticket's status changeable. */
 class DayViewModel(
     private val api: BufferApi = ApiClient.api,
     private val today: () -> LocalDate = { LocalDate.now() },
@@ -53,21 +54,22 @@ class DayViewModel(
         _state.update { it.copy(date = date, loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val (plan, pool, categories) = coroutineScope {
+                val (plan, open, categories) = coroutineScope {
                     val plan = async { api.getPlan(date.toString()) }
-                    val pool = async { api.listTickets(listOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS)) }
+                    val open = async { api.listTickets(listOf(TicketStatus.BACKLOG, TicketStatus.TODO, TicketStatus.IN_PROGRESS)) }
                     val categories = async { api.categories() }
-                    Triple(plan.await(), pool.await(), categories.await())
+                    Triple(plan.await(), open.await(), categories.await())
                 }
                 val picks = plan.map { it.ticket }
                 val pickedKeys = picks.map { it.key }.toSet()
                 val categoryNames = categories.associate { it.key to it.name }
-                val upNext = pool.filter { it.key !in pickedKeys }
+                val (backlog, upNext) = open.filter { it.key !in pickedKeys }.partition { it.status == TicketStatus.BACKLOG }
 
                 _state.update {
                     it.copy(
                         picks = groupByCategory(picks, categoryNames),
                         upNext = groupByCategory(upNext, categoryNames),
+                        backlog = groupByCategory(backlog, categoryNames),
                         loading = false,
                     )
                 }
@@ -97,7 +99,7 @@ class DayViewModel(
     }
 
     private fun ticket(key: String): TicketResponse? =
-        _state.value.let { it.picks + it.upNext }.flatMap { it.tickets }.firstOrNull { it.key == key }
+        _state.value.let { it.picks + it.upNext + it.backlog }.flatMap { it.tickets }.firstOrNull { it.key == key }
 
     /** Sections by category name, keeping the server's ticket order within each apart from nesting. */
     private fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, String>): List<TicketGroup> =
