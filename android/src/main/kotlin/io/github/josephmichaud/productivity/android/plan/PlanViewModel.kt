@@ -30,7 +30,8 @@ data class TicketGroup(val categoryName: String, val rows: List<Nested<TicketRes
 data class PlanState(
     val day: PlanDay = PlanDay.TOMORROW,
     val date: LocalDate,
-    val groups: List<TicketGroup> = emptyList(),
+    val groups: List<TicketGroup> = emptyList(),  // To-Do and In Progress, plus the day's picks
+    val backlog: List<TicketGroup> = emptyList(), // Backlog, minus the day's picks
     val selected: Set<String> = emptySet(), // ticked ticket keys
     val saved: Set<String> = emptySet(),    // keys the server has for this day
     val loading: Boolean = false,
@@ -41,12 +42,13 @@ data class PlanState(
     val hasChanges: Boolean get() = selected != saved
 
     val selectedEstimateMinutes: Int
-        get() = groups.flatMap { it.tickets }.filter { it.key in selected }.sumOf { it.estimateMinutes ?: 0 }
+        get() = (groups + backlog).flatMap { it.tickets }.filter { it.key in selected }.sumOf { it.estimateMinutes ?: 0 }
 }
 
 /**
  * Pick the tickets for a day and save them in one go. Shows every To-Do and In Progress ticket,
- * plus anything already picked for the day, so a pick can always be unticked.
+ * plus anything already picked for the day, so a pick can always be unticked, with the Backlog
+ * below to pick from too. Picking doesn't change a ticket's status.
  */
 class PlanViewModel(
     private val api: BufferApi = ApiClient.api,
@@ -97,30 +99,25 @@ class PlanViewModel(
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val (pool, plan, categories) = coroutineScope {
-                    val pool = async { api.listTickets(listOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS)) }
+                val (open, plan, categories) = coroutineScope {
+                    val open = async { api.listTickets(listOf(TicketStatus.BACKLOG, TicketStatus.TODO, TicketStatus.IN_PROGRESS)) }
                     val plan = async { api.getPlan(date.toString()) }
                     val categories = async { api.categories() }
-                    Triple(pool.await(), plan.await(), categories.await())
+                    Triple(open.await(), plan.await(), categories.await())
                 }
                 val picked = plan.map { it.ticket }
                 val pickedKeys = picked.map { it.key }.toSet()
                 val categoryNames = categories.associate { it.key to it.name }
+                val (backlog, pool) = open.partition { it.status == TicketStatus.BACKLOG }
 
                 // Picked tickets come first so they win over pool duplicates; distinct by key
                 val tickets = (picked + pool).distinctBy { it.key }
-                val groups = tickets
-                    .groupBy { it.category }
-                    .map { (category, list) ->
-                        val rows = nestUnderParents(list.sortedBy(::ticketNumber), TicketResponse::key, TicketResponse::parentKey)
-                        TicketGroup(categoryNames[category] ?: category, rows)
-                    }
-                    .sortedBy { it.categoryName }
 
                 _state.update {
                     if (it.date != date) return@update it // the day changed while loading
                     it.copy(
-                        groups = groups,
+                        groups = groupByCategory(tickets, categoryNames),
+                        backlog = groupByCategory(backlog.filter { ticket -> ticket.key !in pickedKeys }, categoryNames),
                         saved = pickedKeys,
                         selected = if (it.hasChanges) it.selected else pickedKeys,
                         loading = false,
@@ -133,6 +130,15 @@ class PlanViewModel(
             }
         }
     }
+
+    private fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, String>): List<TicketGroup> =
+        tickets
+            .groupBy { it.category }
+            .map { (category, list) ->
+                val rows = nestUnderParents(list.sortedBy(::ticketNumber), TicketResponse::key, TicketResponse::parentKey)
+                TicketGroup(categoryNames[category] ?: category, rows)
+            }
+            .sortedBy { it.categoryName }
 
     private fun dateFor(day: PlanDay): LocalDate = when (day) {
         PlanDay.TODAY -> today()

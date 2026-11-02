@@ -36,9 +36,12 @@ class PlanViewModelTest {
     private val budget = ticket("WORK-029", "Review budget", TicketStatus.IN_PROGRESS, estimate = 120)
     private val garage = ticket("HOME-002", "Clean the garage", TicketStatus.TODO, estimate = 120)
     private val bill = ticket("HOME-003", "Pay electric bill", TicketStatus.DONE, estimate = 30)
+    private val shelf = ticket("HOME-004", "Fix the shelf", TicketStatus.BACKLOG, estimate = 60)
+    private val files = ticket("WORK-035", "Sort old files", TicketStatus.BACKLOG)
+    private val boxes = ticket("WORK-036", "Label the boxes", TicketStatus.BACKLOG, parent = "WORK-035")
 
     private val api = FakeApi(
-        pool = listOf(report, budget, garage),
+        pool = listOf(report, budget, garage, shelf, files, boxes),
         plans = mutableMapOf(tomorrow to listOf(budget, bill), today to listOf(garage)),
     )
 
@@ -77,6 +80,59 @@ class PlanViewModelTest {
             listOf("WORK-004" to 0, "WORK-030" to 1, "WORK-029" to 0, "WORK-031" to 0),
             state.groups.single().rows.map { it.item.key to it.depth },
         )
+    }
+
+    @Test
+    fun `lists the Backlog separately, by category, with subtasks nested`() {
+        val state = viewModel().state.value
+
+        assertEquals(
+            listOf("Home" to listOf("HOME-004" to 0), "Work" to listOf("WORK-035" to 0, "WORK-036" to 1)),
+            state.backlog.map { group -> group.categoryName to group.rows.map { it.item.key to it.depth } },
+        )
+        assertFalse(state.groups.flatMap { it.tickets }.any { it.status == TicketStatus.BACKLOG })
+    }
+
+    @Test
+    fun `a Backlog ticket can be ticked, counts toward the estimate and is saved with the plan`() {
+        val viewModel = viewModel()
+        val before = viewModel.state.value.selectedEstimateMinutes
+
+        viewModel.toggle("HOME-004")
+        assertEquals(before + 60, viewModel.state.value.selectedEstimateMinutes)
+
+        viewModel.save()
+        assertEquals(setOf("WORK-029", "HOME-003", "HOME-004"), api.lastSavedKeys)
+    }
+
+    @Test
+    fun `a picked Backlog ticket is listed with the picks, still Backlog, and returns when unpicked`() {
+        val api = FakeApi(pool = listOf(report, shelf), plans = mutableMapOf(tomorrow to listOf(shelf)))
+        val viewModel = PlanViewModel(api, today = { today })
+
+        val picked = viewModel.state.value
+        assertEquals(setOf("HOME-004"), picked.selected)
+        assertEquals(TicketStatus.BACKLOG, picked.groups.flatMap { it.tickets }.single { it.key == "HOME-004" }.status)
+        assertTrue(picked.backlog.isEmpty())
+
+        viewModel.toggle("HOME-004")
+        viewModel.save()
+        api.plans[tomorrow] = emptyList()
+        viewModel.refresh()
+
+        val unpicked = viewModel.state.value
+        assertEquals(listOf("HOME-004"), unpicked.backlog.flatMap { it.tickets }.map { it.key })
+        assertFalse("HOME-004" in unpicked.groups.flatMap { it.tickets }.map { it.key })
+    }
+
+    @Test
+    fun `refreshing keeps an unsaved tick on a Backlog ticket`() {
+        val viewModel = viewModel()
+        viewModel.toggle("WORK-035")
+
+        viewModel.refresh()
+
+        assertTrue("WORK-035" in viewModel.state.value.selected)
     }
 
     @Test
@@ -156,7 +212,7 @@ class PlanViewModelTest {
     /** In-memory stand-in for the server that records what the view model sends. */
     private class FakeApi(
         private val pool: List<TicketResponse>,
-        private val plans: MutableMap<LocalDate, List<TicketResponse>>,
+        val plans: MutableMap<LocalDate, List<TicketResponse>>,
     ) : BufferApi {
         var lastSavedDate: String? = null
         var lastSavedKeys: Set<String>? = null

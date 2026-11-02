@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
@@ -53,11 +54,12 @@ fun PlanScreen(viewModel: PlanViewModel = viewModel()) {
         Text(summary(state), style = MaterialTheme.typography.bodyMedium)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
+            val nothingListed = state.groups.isEmpty() && state.backlog.isEmpty()
             when {
-                state.loading && state.groups.isEmpty() ->
+                state.loading && nothingListed ->
                     CircularProgressIndicator(Modifier.align(Alignment.Center))
-                state.groups.isEmpty() && state.error == null ->
-                    Text("Nothing in To-Do yet. Add tickets as To-Do to plan them.", Modifier.align(Alignment.Center))
+                nothingListed && state.error == null ->
+                    Text("Nothing to plan yet. Add a ticket to plan it.", Modifier.align(Alignment.Center))
                 else -> TicketList(state, onToggle = viewModel::toggle)
             }
         }
@@ -78,28 +80,44 @@ fun PlanScreen(viewModel: PlanViewModel = viewModel()) {
 @Composable
 private fun TicketList(state: PlanState, onToggle: (String) -> Unit) {
     LazyColumn {
-        state.groups.forEach { group ->
-            item(key = "header-${group.categoryName}") {
-                Text(
-                    group.categoryName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-                )
-                HorizontalDivider()
+        groups(state.groups, keyPrefix = "pool", state.selected, onToggle)
+        if (state.backlog.isNotEmpty()) {
+            item(key = "section-backlog") {
+                Text("Backlog", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 24.dp))
             }
-            items(group.rows, key = { it.item.key }) { (ticket, depth) ->
-                val details = listOfNotNull(statusLabel(ticket.status), ticket.estimateMinutes?.let(::durationLabel))
-                ListItem(
-                    leadingContent = {
-                        Checkbox(checked = ticket.key in state.selected, onCheckedChange = { onToggle(ticket.key) })
-                    },
-                    headlineContent = { Text(ticket.name) },
-                    supportingContent = { Text("${ticket.key} · ${details.joinToString(" · ")}") },
-                    // Indented inside the clickable area, so the whole row still toggles
-                    modifier = Modifier.clickable { onToggle(ticket.key) }.padding(start = indentStep * depth),
-                )
-            }
+            groups(state.backlog, keyPrefix = "backlog", state.selected, onToggle)
+        }
+    }
+}
+
+/** Each category's name, then its tickets. [keyPrefix] keeps keys unique, as a category can be in both lists. */
+private fun LazyListScope.groups(
+    groups: List<TicketGroup>,
+    keyPrefix: String,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+) {
+    groups.forEach { group ->
+        item(key = "$keyPrefix-header-${group.categoryName}") {
+            Text(
+                group.categoryName,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+            )
+            HorizontalDivider()
+        }
+        items(group.rows, key = { "$keyPrefix-${it.item.key}" }) { (ticket, depth) ->
+            val details = listOfNotNull(statusLabel(ticket.status), ticket.estimateMinutes?.let(::durationLabel))
+            ListItem(
+                leadingContent = {
+                    Checkbox(checked = ticket.key in selected, onCheckedChange = { onToggle(ticket.key) })
+                },
+                headlineContent = { Text(ticket.name) },
+                supportingContent = { Text("${ticket.key} · ${details.joinToString(" · ")}") },
+                // Indented inside the clickable area, so the whole row still toggles
+                modifier = Modifier.clickable { onToggle(ticket.key) }.padding(start = indentStep * depth),
+            )
         }
     }
 }
