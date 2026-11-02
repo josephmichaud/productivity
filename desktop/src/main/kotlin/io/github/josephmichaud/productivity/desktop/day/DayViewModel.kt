@@ -6,7 +6,9 @@ import io.github.josephmichaud.productivity.desktop.api.ApiClient
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
+import io.github.josephmichaud.productivity.shared.Nested
 import io.github.josephmichaud.productivity.shared.TicketStatus
+import io.github.josephmichaud.productivity.shared.nestUnderParents
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,8 +20,10 @@ import retrofit2.HttpException
 import java.io.IOException
 import java.time.LocalDate
 
-/** One category's tickets, for a section of a list. */
-data class TicketGroup(val categoryName: String, val tickets: List<TicketResponse>)
+/** One category's tickets, for a section of a list, each under its parent when that's listed too. */
+data class TicketGroup(val categoryName: String, val rows: List<Nested<TicketResponse>>) {
+    val tickets: List<TicketResponse> get() = rows.map { it.item }
+}
 
 data class DayState(
     val date: LocalDate,
@@ -95,10 +99,12 @@ class DayViewModel(
     private fun ticket(key: String): TicketResponse? =
         _state.value.let { it.picks + it.upNext }.flatMap { it.tickets }.firstOrNull { it.key == key }
 
-    /** Sections by category name, keeping the server's ticket order within each. */
+    /** Sections by category name, keeping the server's ticket order within each apart from nesting. */
     private fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, String>): List<TicketGroup> =
         tickets
             .groupBy { it.category }
-            .map { (category, list) -> TicketGroup(categoryNames[category] ?: category, list) }
+            .map { (category, list) ->
+                TicketGroup(categoryNames[category] ?: category, nestUnderParents(list, TicketResponse::key, TicketResponse::parentKey))
+            }
             .sortedBy { it.categoryName }
 }

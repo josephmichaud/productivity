@@ -69,6 +69,28 @@ class DayViewModelTest {
     }
 
     @Test
+    fun `subtasks come right after their parent, one level in, within each list`() {
+        val api = FakeApi(
+            tickets = listOf(
+                ticket("WORK-033", "Outline the slides", TicketStatus.TODO, parent = "WORK-032"),
+                ticket("WORK-034", "Check the numbers", TicketStatus.TODO, parent = "WORK-031"),
+                ticket("WORK-031", "Write report", TicketStatus.IN_PROGRESS),
+                ticket("WORK-032", "Prepare slides", TicketStatus.TODO),
+            ),
+            plans = mapOf(today to listOf("WORK-031")),
+        )
+
+        val state = DayViewModel(api, today = { today }).state.value
+
+        assertEquals(listOf("WORK-031" to 0), state.picks.single().rows.map { it.item.key to it.depth })
+        // WORK-034's parent is a pick, not in up next, so it stays at the top level there
+        assertEquals(
+            listOf("WORK-034" to 0, "WORK-032" to 0, "WORK-033" to 1),
+            state.upNext.single().rows.map { it.item.key to it.depth },
+        )
+    }
+
+    @Test
     fun `refresh after midnight moves to the new day`() {
         val viewModel = viewModel()
 
@@ -150,12 +172,13 @@ class DayViewModelTest {
 
     private fun List<TicketGroup>.ticket(key: String) = flatMap { it.tickets }.single { it.key == key }
 
-    private fun ticket(key: String, name: String, status: TicketStatus) = TicketResponse(
+    private fun ticket(key: String, name: String, status: TicketStatus, parent: String? = null) = TicketResponse(
         key = key,
         category = key.substringBefore('-'),
-        type = TicketType.TASK,
+        type = if (parent != null) TicketType.SUBTASK else TicketType.TASK,
         status = status,
         name = name,
+        parentKey = parent,
     )
 
     /** In-memory stand-in for the server: status changes are remembered and show up on the next load. */

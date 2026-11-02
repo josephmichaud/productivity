@@ -41,6 +41,7 @@ import io.github.josephmichaud.productivity.shared.TicketStatus
 import java.time.format.DateTimeFormatter
 
 private val dateFormat = DateTimeFormatter.ofPattern("EEEE, MMM d")
+private val indentStep = 32.dp // per level a ticket sits under its parent
 
 /** Today's picks on top, with the To-Do and In Progress pool below as "up next", and a status dropdown on each ticket. */
 @Composable
@@ -87,8 +88,13 @@ private fun LazyListScope.groups(
                 modifier = Modifier.padding(start = 16.dp, top = 8.dp),
             )
         }
-        items(group.tickets, key = { "$keyPrefix-${it.key}" }) { ticket ->
-            TicketRow(ticket, updating = ticket.key in updating, onSetStatus = { onSetStatus(ticket.key, it) })
+        items(group.rows, key = { "$keyPrefix-${it.item.key}" }) { (ticket, depth) ->
+            TicketRow(
+                ticket,
+                depth,
+                updating = ticket.key in updating,
+                onSetStatus = { onSetStatus(ticket.key, it) },
+            )
         }
     }
 }
@@ -103,9 +109,10 @@ private fun LazyListScope.section(title: String) {
 }
 
 @Composable
-private fun TicketRow(ticket: TicketResponse, updating: Boolean, onSetStatus: (TicketStatus) -> Unit) {
+private fun TicketRow(ticket: TicketResponse, depth: Int, updating: Boolean, onSetStatus: (TicketStatus) -> Unit) {
     val details = listOfNotNull(ticket.key, ticket.estimateMinutes?.let(::durationLabel))
     ListItem(
+        modifier = Modifier.padding(start = indentStep * depth),
         headlineContent = { Text(ticket.name) },
         supportingContent = { Text(details.joinToString(" · ")) },
         trailingContent = {

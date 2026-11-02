@@ -6,7 +6,9 @@ import io.github.josephmichaud.productivity.android.api.ApiClient
 import io.github.josephmichaud.productivity.android.api.BufferApi
 import io.github.josephmichaud.productivity.android.api.TicketResponse
 import io.github.josephmichaud.productivity.android.api.UpdatePlanRequest
+import io.github.josephmichaud.productivity.shared.Nested
 import io.github.josephmichaud.productivity.shared.TicketStatus
+import io.github.josephmichaud.productivity.shared.nestUnderParents
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +22,10 @@ import java.time.LocalDate
 
 enum class PlanDay { TODAY, TOMORROW }
 
-/** One category's tickets, for a section of the list. */
-data class TicketGroup(val categoryName: String, val tickets: List<TicketResponse>)
+/** One category's tickets, for a section of the list, each under its parent when that's listed too. */
+data class TicketGroup(val categoryName: String, val rows: List<Nested<TicketResponse>>) {
+    val tickets: List<TicketResponse> get() = rows.map { it.item }
+}
 
 data class PlanState(
     val day: PlanDay = PlanDay.TOMORROW,
@@ -107,7 +111,10 @@ class PlanViewModel(
                 val tickets = (picked + pool).distinctBy { it.key }
                 val groups = tickets
                     .groupBy { it.category }
-                    .map { (category, list) -> TicketGroup(categoryNames[category] ?: category, list.sortedBy(::ticketNumber)) }
+                    .map { (category, list) ->
+                        val rows = nestUnderParents(list.sortedBy(::ticketNumber), TicketResponse::key, TicketResponse::parentKey)
+                        TicketGroup(categoryNames[category] ?: category, rows)
+                    }
                     .sortedBy { it.categoryName }
 
                 _state.update {

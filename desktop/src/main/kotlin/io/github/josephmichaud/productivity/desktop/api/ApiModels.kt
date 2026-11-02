@@ -14,6 +14,7 @@ data class TicketResponse(
     val type: TicketType,
     val status: TicketStatus,
     val name: String,
+    val parentKey: String? = null,
     val estimateMinutes: Int? = null,
 )
 

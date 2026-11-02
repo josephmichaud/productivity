@@ -36,6 +36,7 @@ import io.github.josephmichaud.productivity.android.ui.statusLabel
 import java.time.format.DateTimeFormatter
 
 private val dateFormat = DateTimeFormatter.ofPattern("EEE, MMM d")
+private val indentStep = 24.dp // per level a ticket sits under its parent
 
 /** Tick the tickets for today or tomorrow, then save the plan in one go. */
 @Composable
@@ -87,7 +88,7 @@ private fun TicketList(state: PlanState, onToggle: (String) -> Unit) {
                 )
                 HorizontalDivider()
             }
-            items(group.tickets, key = { it.key }) { ticket ->
+            items(group.rows, key = { it.item.key }) { (ticket, depth) ->
                 val details = listOfNotNull(statusLabel(ticket.status), ticket.estimateMinutes?.let(::durationLabel))
                 ListItem(
                     leadingContent = {
@@ -95,7 +96,8 @@ private fun TicketList(state: PlanState, onToggle: (String) -> Unit) {
                     },
                     headlineContent = { Text(ticket.name) },
                     supportingContent = { Text("${ticket.key} · ${details.joinToString(" · ")}") },
-                    modifier = Modifier.clickable { onToggle(ticket.key) },
+                    // Indented inside the clickable area, so the whole row still toggles
+                    modifier = Modifier.clickable { onToggle(ticket.key) }.padding(start = indentStep * depth),
                 )
             }
         }

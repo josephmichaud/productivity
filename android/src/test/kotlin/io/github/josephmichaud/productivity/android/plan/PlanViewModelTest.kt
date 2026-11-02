@@ -66,6 +66,20 @@ class PlanViewModelTest {
     }
 
     @Test
+    fun `subtasks come right after their parent, one level in`() {
+        val outline = ticket("WORK-030", "Outline the report", TicketStatus.TODO, parent = "WORK-004")
+        val notes = ticket("WORK-031", "Gather notes", TicketStatus.TODO, parent = "WORK-099") // parent not To-Do
+        val api = FakeApi(pool = listOf(notes, outline, report, budget), plans = mutableMapOf())
+
+        val state = PlanViewModel(api, today = { today }).state.value
+
+        assertEquals(
+            listOf("WORK-004" to 0, "WORK-030" to 1, "WORK-029" to 0, "WORK-031" to 0),
+            state.groups.single().rows.map { it.item.key to it.depth },
+        )
+    }
+
+    @Test
     fun `ticking and unticking tracks whether there's anything to save`() {
         val viewModel = viewModel()
 
@@ -128,14 +142,16 @@ class PlanViewModelTest {
         assertFalse(state.loading)
     }
 
-    private fun ticket(key: String, name: String, status: TicketStatus, estimate: Int? = null) = TicketResponse(
-        key = key,
-        category = key.substringBefore('-'),
-        type = TicketType.TASK,
-        status = status,
-        name = name,
-        estimateMinutes = estimate,
-    )
+    private fun ticket(key: String, name: String, status: TicketStatus, estimate: Int? = null, parent: String? = null) =
+        TicketResponse(
+            key = key,
+            category = key.substringBefore('-'),
+            type = if (parent != null) TicketType.SUBTASK else TicketType.TASK,
+            status = status,
+            name = name,
+            parentKey = parent,
+            estimateMinutes = estimate,
+        )
 
     /** In-memory stand-in for the server that records what the view model sends. */
     private class FakeApi(
