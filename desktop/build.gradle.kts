@@ -74,7 +74,25 @@ compose.desktop {
         // the package, which is fine for an app only installed on my own PC.
         jvmArgs("-Dbuffer.apiBaseUrl=$releaseApiBaseUrl")
         if (releaseApiToken.isNotBlank()) jvmArgs("-Dbuffer.apiToken=$releaseApiToken")
+
+        nativeDistributions {
+            packageName = "Buffer"   // the folder and Buffer.exe, rather than the module's name
+            // The trimmed-down Java runtime bundled with the app leaves out modules it doesn't know
+            // are used; these are the ones `suggestRuntimeModules` found
+            modules("java.instrument", "jdk.unsupported")
+        }
     }
+}
+
+// Copies the packaged app to a fixed folder outside the repo, which the desktop shortcut opens
+// (install-desktop.cmd runs this and makes the shortcut). Rebuilding the repo doesn't touch it, so
+// half-finished code only reaches it when installed.
+val installFolder: String = "${System.getenv("LOCALAPPDATA")}/Programs/Buffer"
+tasks.register<Sync>("installDesktop") {
+    group = "distribution"
+    description = "Installs the packaged app to $installFolder"
+    from(tasks.named("createDistributable").map { it.outputs.files.singleFile.resolve("Buffer") })
+    into(installFolder)
 }
 
 // Development runs get the development settings instead. Compose only adds these tasks after this

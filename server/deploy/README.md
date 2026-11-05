@@ -73,6 +73,10 @@ remembers the last choice when opened from the home screen. Without a choice, th
   needs Wireless debugging switched on.
 - Desktop: `.\gradlew :desktop:createDistributable` makes the app under
   `desktop/build/compose/binaries/main/app/`.
+- To update the PC, double-click `install-desktop.cmd` in the repo root: it builds the release app,
+  installs it to `%LOCALAPPDATA%\Programs\Buffer` and puts a "Buffer" shortcut on the desktop. Close
+  Buffer first, since Windows won't replace files it has open. Rebuilding the repo doesn't change
+  the installed app, so it only gets new code when you run this.
 
 Keep a backup of the signing key: an Android app signed with a different key can't update it, only
 replace it.
