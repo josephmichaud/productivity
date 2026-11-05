@@ -1,8 +1,11 @@
 package io.github.josephmichaud.productivity.desktop.ui
 
 import io.github.josephmichaud.productivity.shared.TicketStatus
+import io.github.josephmichaud.productivity.shared.TicketType
 
 // Display text for ticket values
+
+fun typeLabel(type: TicketType): String = type.name.lowercase().replaceFirstChar(Char::uppercase)
 
 fun statusLabel(status: TicketStatus): String = when (status) {
     TicketStatus.BACKLOG -> "Backlog"

@@ -38,6 +38,24 @@ class ApiClientTest {
     }
 
     @Test
+    fun `a new ticket is posted with only the fields that differ from the defaults`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"key":"WORK-001","category":"WORK","type":"TASK","status":"BACKLOG","name":"Write report"}""")
+                .setHeader("Content-Type", "application/json")
+        )
+        val api = createBufferApi(server.url("/").toString(), json, "token")
+
+        val ticket = api.createTicket(CreateTicketRequest(name = "Write report", category = "WORK"))
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/tickets", request.path)
+        assertEquals("""{"name":"Write report","category":"WORK"}""", request.body.readUtf8())
+        assertEquals("WORK-001", ticket.key)
+    }
+
+    @Test
     fun `waits long enough for the hosted server to wake up`() {
         assertEquals(30_000, createHttpClient("token").readTimeoutMillis)
     }

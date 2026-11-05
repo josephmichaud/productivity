@@ -4,8 +4,19 @@ import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import kotlinx.serialization.Serializable
 
-// The desktop app's own copies of the server's response shapes, with only the fields it uses.
+// The desktop app's own copies of the server's request/response shapes, with only the fields it uses.
 // Fields the server sends but the app doesn't need are ignored (see ApiClient's Json settings).
+
+/** Fields left at their defaults aren't sent, so the server applies its own defaults. */
+@Serializable
+data class CreateTicketRequest(
+    val name: String,
+    val category: String = "INBOX",
+    val type: TicketType = TicketType.TASK,
+    val status: TicketStatus = TicketStatus.BACKLOG,
+    val description: String? = null,
+    val estimateMinutes: Int? = null,
+)
 
 @Serializable
 data class TicketResponse(

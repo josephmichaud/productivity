@@ -2,6 +2,7 @@ package io.github.josephmichaud.productivity.desktop.day
 
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
+import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
@@ -236,6 +237,9 @@ class DayViewModelTest {
         var lastUpdate: Pair<String, TicketStatus>? = null
         var failLoad: Exception? = null
         var failNextUpdate: Exception? = null
+
+        override suspend fun createTicket(request: CreateTicketRequest): TicketResponse =
+            error("not used by the day screen")
 
         override suspend fun categories() = listOf(
             CategoryResponse("HOME", "Home"),

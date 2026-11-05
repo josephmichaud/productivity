@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import io.github.josephmichaud.productivity.desktop.day.DayScreen
 
 fun main() = application {
     Window(
@@ -22,7 +21,7 @@ fun main() = application {
         // Follow Windows' dark/light setting
         MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
             Surface(Modifier.fillMaxSize()) {
-                DayScreen()
+                BufferApp()
             }
         }
     }
