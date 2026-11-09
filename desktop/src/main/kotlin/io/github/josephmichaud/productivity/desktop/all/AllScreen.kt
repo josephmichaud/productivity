@@ -2,6 +2,7 @@ package io.github.josephmichaud.productivity.desktop.all
 
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,19 +21,26 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -89,7 +97,12 @@ fun AllScreen(viewModel: AllViewModel = viewModel { AllViewModel() }) {
                         CategoryRow(section.categoryName, section.rows.size)
                     }
                     items(section.rows, key = { it.item.key }) { (ticket, depth) ->
-                        TicketRow(ticket, depth)
+                        TicketRow(
+                            ticket,
+                            depth,
+                            updating = ticket.key in state.updating,
+                            onSetStatus = { viewModel.setStatus(ticket.key, it) },
+                        )
                     }
                 }
             }
@@ -130,19 +143,18 @@ private fun CategoryRow(name: String, count: Int) {
     }
 }
 
-/** One ticket. Done tickets are crossed out and dimmed so open work stands out. */
+/** One ticket. Done tickets are dimmed so open work stands out. */
 @Composable
-private fun TicketRow(ticket: TicketResponse, depth: Int) {
-    val done = ticket.status == TicketStatus.DONE
-    val style = MaterialTheme.typography.bodyMedium.let {
-        if (done) it.copy(textDecoration = TextDecoration.LineThrough) else it
-    }
-    val color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+private fun TicketRow(ticket: TicketResponse, depth: Int, updating: Boolean, onSetStatus: (TicketStatus) -> Unit) {
+    val style = MaterialTheme.typography.bodyMedium
+    val color = if (ticket.status == TicketStatus.DONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
     TableRow {
         Cell(ticket.name, Modifier.weight(1f).padding(start = indentStep * depth), style, color)
         Cell(ticket.key, Modifier.width(keyWidth), style, color)
         Cell(typeLabel(ticket.type), Modifier.width(typeWidth), style, color)
-        Box(Modifier.width(statusWidth).padding(end = 8.dp), contentAlignment = Alignment.Center) { StatusTag(ticket.status) }
+        Box(Modifier.width(statusWidth).padding(end = 8.dp), contentAlignment = Alignment.Center) {
+            StatusPicker(ticket.status, updating, onSetStatus)
+        }
         Cell(ticket.estimateMinutes?.let(::durationLabel).orEmpty(), Modifier.width(estimateWidth), style, color)
     }
 }
@@ -155,21 +167,51 @@ private fun statusColors(status: TicketStatus): Pair<Color, Color>? = when (stat
     TicketStatus.DONE -> Color(0xFFD5F2DC) to Color(0xFF1E6B35)        // green
 }
 
-/** The status as a rounded tag, never crossed out, even on a Done row. */
+/** The status tag; clicking it lists the other statuses, the next ones in the workflow first. */
 @Composable
-private fun StatusTag(status: TicketStatus) {
-    val style = MaterialTheme.typography.labelMedium
-    val colors = statusColors(status)
-    if (colors == null) {
-        Text(statusLabel(status), style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+private fun StatusPicker(current: TicketStatus, updating: Boolean, onSelect: (TicketStatus) -> Unit) {
+    if (updating) {
+        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         return
     }
-    val (background, text) = colors
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        StatusTag(
+            current,
+            Modifier
+                .clip(tagShape)
+                .clickable(onClickLabel = "Change status") { expanded = true }
+                .pointerHoverIcon(PointerIcon.Hand),
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            nextStatuses(current).forEach { status ->
+                DropdownMenuItem(
+                    text = { StatusTag(status) },
+                    onClick = {
+                        expanded = false
+                        onSelect(status)
+                    },
+                    modifier = Modifier.height(32.dp),
+                )
+            }
+        }
+    }
+}
+
+private val tagShape = RoundedCornerShape(percent = 50)
+
+/** The status as a rounded tag. */
+@Composable
+private fun StatusTag(status: TicketStatus, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.labelMedium
+    val colors = statusColors(status)
     Text(
         statusLabel(status),
-        Modifier.background(background, RoundedCornerShape(percent = 50)).padding(horizontal = 8.dp, vertical = 2.dp),
-        style = style.copy(fontWeight = FontWeight.SemiBold),
-        color = text,
+        modifier
+            .then(if (colors != null) Modifier.background(colors.first, tagShape) else Modifier)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        style = if (colors != null) style.copy(fontWeight = FontWeight.SemiBold) else style,
+        color = colors?.second ?: MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
     )
 }
