@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
 import io.github.josephmichaud.productivity.desktop.ui.durationLabel
 import io.github.josephmichaud.productivity.desktop.ui.statusLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus

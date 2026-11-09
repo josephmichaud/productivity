@@ -14,17 +14,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.josephmichaud.productivity.desktop.all.AllScreen
+import io.github.josephmichaud.productivity.desktop.all.AllViewModel
 import io.github.josephmichaud.productivity.desktop.day.DayScreen
 import io.github.josephmichaud.productivity.desktop.day.DayViewModel
 import io.github.josephmichaud.productivity.desktop.quickadd.QuickAddScreen
 
-private enum class AppTab(val label: String) { TODAY("Today"), ADD("Add") }
+private enum class AppTab(val label: String) { TODAY("Today"), ALL("All"), ADD("Add") }
 
-/** App shell: tabs between the day and quick-add screens. */
+/** App shell: tabs between the day, all-tickets and quick-add screens. */
 @Composable
 fun BufferApp() {
     var tab by remember { mutableStateOf(AppTab.TODAY) }
     val dayViewModel = viewModel { DayViewModel() }
+    val allViewModel = viewModel { AllViewModel() }
 
     Column(Modifier.fillMaxSize()) {
         PrimaryTabRow(selectedTabIndex = tab.ordinal) {
@@ -32,8 +35,12 @@ fun BufferApp() {
                 Tab(
                     selected = option == tab,
                     onClick = {
-                        // Coming back from adding, so the new tickets show up
-                        if (option == AppTab.TODAY && tab != AppTab.TODAY) dayViewModel.refresh()
+                        // Other tabs may have added tickets or changed statuses, so lists reload on the way in
+                        if (option != tab) when (option) {
+                            AppTab.TODAY -> dayViewModel.refresh()
+                            AppTab.ALL -> allViewModel.refresh()
+                            AppTab.ADD -> Unit
+                        }
                         tab = option
                     },
                     text = { Text(option.label) },
@@ -43,6 +50,7 @@ fun BufferApp() {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (tab) {
                 AppTab.TODAY -> DayScreen(dayViewModel)
+                AppTab.ALL -> AllScreen(allViewModel)
                 AppTab.ADD -> QuickAddScreen()
             }
         }
