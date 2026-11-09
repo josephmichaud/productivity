@@ -75,7 +75,15 @@ fun withoutDone(tickets: List<TicketResponse>): List<TicketResponse> {
     return tickets.filter { it.key in keep }
 }
 
+/** The keys that aren't under another one in [keys], given every ticket's parent. */
+fun topmost(keys: Collection<String>, tickets: List<TicketResponse>): List<String> {
+    val parentOf = tickets.associate { it.key to it.parentKey }
+    val set = keys.toSet()
+    return keys.filter { key -> generateSequence(parentOf[key]) { parentOf[it] }.none { it in set } }
+}
+
 data class AllState(
+    val archived: Boolean = false,                 // the Archived view instead of All
     val sections: List<TicketGroup> = emptyList(), // every category with tickets shown
     val totalCount: Int = 0,                       // every ticket loaded, shown or not
     val sort: TableSort? = null,                   // null = key order
@@ -100,16 +108,21 @@ data class AllState(
 
 /**
  * Every ticket that isn't archived, by category, sortable by any column and with Done tickets
- * optional, with each ticket's status changeable. Rows can be selected like in File Explorer. The
- * filter choices are remembered between runs.
+ * optional, with each ticket's status changeable. Rows can be selected like in File Explorer, and
+ * archived. The filter choices are remembered between runs.
+ *
+ * With [archived], the same table lists the archived tickets instead, whatever their status, to
+ * restore or delete for good.
  */
 class AllViewModel(
     private val api: BufferApi = ApiClient.api,
     private val settings: Settings = LocalSettings,
+    private val archived: Boolean = false,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        AllState(
+        if (archived) AllState(archived = true, showDone = true, filtersOpen = false)
+        else AllState(
             showDone = settings.getBoolean(SHOW_DONE, false),
             filtersOpen = settings.getBoolean(FILTERS_OPEN, true),
         )
@@ -132,7 +145,7 @@ class AllViewModel(
         viewModelScope.launch {
             try {
                 val (tickets, categories) = coroutineScope {
-                    val tickets = async { api.listTickets(TicketStatus.entries) }
+                    val tickets = async { if (archived) api.listArchivedTickets() else api.listTickets(TicketStatus.entries) }
                     val categories = async { api.categories() }
                     tickets.await() to categories.await()
                 }
@@ -161,6 +174,44 @@ class AllViewModel(
             } catch (e: HttpException) {
                 _state.update { it.copy(updating = it.updating - key, error = "Couldn't update $key (${e.code()})") }
             }
+        }
+    }
+
+    // --- archiving ---
+
+    /** Archives the tickets; the server takes everything under them too. */
+    fun archive(keys: Collection<String>) = forEach(keys, "archive", api::archiveTicket)
+
+    /** Brings the tickets back, with everything under them and any archived parents. */
+    fun restore(keys: Collection<String>) = forEach(keys, "restore", api::unarchiveTicket)
+
+    /** Permanently deletes archived tickets and everything under them. */
+    fun delete(keys: Collection<String>) = forEach(keys, "delete", api::deleteTicket)
+
+    /**
+     * Runs [action] on each of [keys] one at a time, then reloads. A ticket under another one in
+     * [keys] is skipped, since acting on the parent covers it. Stops at the first network error.
+     */
+    private fun forEach(keys: Collection<String>, verb: String, action: suspend (String) -> Unit) {
+        val targets = topmost(keys, tickets).filter { it !in _state.value.updating }
+        if (targets.isEmpty()) return
+        _state.update { it.copy(updating = it.updating + targets, error = null) }
+        viewModelScope.launch {
+            var error: String? = null
+            for (key in targets) {
+                try {
+                    action(key)
+                } catch (e: IOException) {
+                    error = "Can't reach the server"
+                    break // the rest would fail the same way
+                } catch (e: HttpException) {
+                    error = "Couldn't $verb $key (${e.code()})"
+                }
+            }
+            _state.update { it.copy(updating = it.updating - targets.toSet()) }
+            refresh()
+            // After refresh(), which clears the error when it starts
+            if (error != null) _state.update { it.copy(error = error) }
         }
     }
 
@@ -210,11 +261,13 @@ class AllViewModel(
     }
 
     fun setShowDone(show: Boolean) {
+        if (archived) return // the Archived view always shows every status
         settings.putBoolean(SHOW_DONE, show)
         _state.update { it.withSections(sections(it.sort, show)).copy(showDone = show) }
     }
 
     fun toggleFilters() {
+        if (archived) return // nothing to filter there yet
         val open = !_state.value.filtersOpen
         settings.putBoolean(FILTERS_OPEN, open)
         _state.update { it.copy(filtersOpen = open) }

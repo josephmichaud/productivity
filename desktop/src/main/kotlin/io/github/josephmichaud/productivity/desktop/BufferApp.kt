@@ -40,15 +40,21 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.josephmichaud.productivity.desktop.all.AllScreen
 import io.github.josephmichaud.productivity.desktop.all.AllViewModel
+import io.github.josephmichaud.productivity.desktop.categories.CategoriesScreen
+import io.github.josephmichaud.productivity.desktop.categories.CategoriesViewModel
 import io.github.josephmichaud.productivity.desktop.day.DayScreen
 import io.github.josephmichaud.productivity.desktop.day.DayViewModel
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.quickadd.QuickAddDialog
 import io.github.josephmichaud.productivity.desktop.settings.LocalSettings
+import io.github.josephmichaud.productivity.desktop.ui.ArchiveIcon
+import io.github.josephmichaud.productivity.desktop.ui.FolderIcon
 
 private enum class AppScreen(val label: String, val icon: ImageVector) {
     ALL("All", Icons.AutoMirrored.Filled.List),
     TODAY("Today", Icons.Filled.DateRange),
+    ARCHIVED("Archived", ArchiveIcon),
+    CATEGORIES("Categories", FolderIcon),
 }
 
 /** The ticket pop-up is open: adding anywhere, adding under [parent], or changing [editing]. */
@@ -66,7 +72,10 @@ fun BufferApp() {
     var form by remember { mutableStateOf<TicketForm?>(null) }
     var expanded by remember { mutableStateOf(LocalSettings.getBoolean(SIDEBAR_EXPANDED, true)) }
     val dayViewModel = viewModel { DayViewModel() }
-    val allViewModel = viewModel { AllViewModel() }
+    // Two tables from the same view model class, so each needs its own key
+    val allViewModel = viewModel(key = "all") { AllViewModel() }
+    val archivedViewModel = viewModel(key = "archived") { AllViewModel(archived = true) }
+    val categoriesViewModel = viewModel { CategoriesViewModel() }
 
     Row(Modifier.fillMaxSize()) {
         Sidebar(
@@ -77,10 +86,12 @@ fun BufferApp() {
                 LocalSettings.putBoolean(SIDEBAR_EXPANDED, expanded)
             },
             onSelect = { option ->
-                // The other screen may have changed statuses, so lists reload on the way in
+                // The other screens may have changed tickets, so lists reload on the way in
                 if (option != screen) when (option) {
                     AppScreen.TODAY -> dayViewModel.refresh()
                     AppScreen.ALL -> allViewModel.refresh()
+                    AppScreen.ARCHIVED -> archivedViewModel.refresh()
+                    AppScreen.CATEGORIES -> categoriesViewModel.refresh()
                 }
                 screen = option
             },
@@ -95,6 +106,8 @@ fun BufferApp() {
                     onAddChild = { form = TicketForm(parent = it) },
                 )
                 AppScreen.TODAY -> DayScreen(dayViewModel)
+                AppScreen.ARCHIVED -> AllScreen(archivedViewModel)
+                AppScreen.CATEGORIES -> CategoriesScreen(categoriesViewModel)
             }
         }
     }
@@ -109,6 +122,8 @@ fun BufferApp() {
                 when (screen) {
                     AppScreen.ALL -> allViewModel.refresh()
                     AppScreen.TODAY -> dayViewModel.refresh()
+                    AppScreen.CATEGORIES -> categoriesViewModel.refresh() // ticket counts
+                    AppScreen.ARCHIVED -> Unit // the pop-up only opens from the other screens
                 }
             },
         )

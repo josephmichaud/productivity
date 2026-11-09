@@ -2,9 +2,11 @@ package io.github.josephmichaud.productivity.desktop.quickadd
 
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
+import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
@@ -269,6 +271,15 @@ class QuickAddViewModelTest {
             lastUpdate = key to changes
             return TicketResponse(key = key, category = "WORK", type = TicketType.TASK, status = TicketStatus.TODO, name = "")
         }
+
+        override suspend fun listArchivedTickets(): List<TicketResponse> = error("not used by the quick-add screen")
+        override suspend fun archiveTicket(key: String) = error("not used by the quick-add screen")
+        override suspend fun unarchiveTicket(key: String) = error("not used by the quick-add screen")
+        override suspend fun deleteTicket(key: String) = error("not used by the quick-add screen")
+
+        override suspend fun createCategory(request: CreateCategoryRequest): CategoryResponse = error("not used by the quick-add screen")
+        override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
+            error("not used by the quick-add screen")
 
         override suspend fun categories() = listOf(
             CategoryResponse("INBOX", "Inbox"),

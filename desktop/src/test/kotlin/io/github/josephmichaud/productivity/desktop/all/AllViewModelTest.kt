@@ -2,9 +2,11 @@ package io.github.josephmichaud.productivity.desktop.all
 
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
+import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
 import io.github.josephmichaud.productivity.desktop.settings.Settings
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
@@ -317,6 +319,73 @@ class AllViewModelTest {
         assertTrue(state.updating.isEmpty())
     }
 
+    // --- archiving ---
+
+    @Test
+    fun `only the topmost of the given tickets are acted on`() {
+        val tickets = listOf(
+            ticket("WORK-031", "Write report", TicketStatus.TODO),
+            ticket("WORK-032", "Outline", TicketStatus.TODO, parent = "WORK-031"),
+            ticket("WORK-033", "Check numbers", TicketStatus.TODO, parent = "WORK-032"),
+            ticket("HOME-002", "Clean the garage", TicketStatus.TODO),
+        )
+
+        assertEquals(listOf("WORK-031", "HOME-002"), topmost(listOf("WORK-033", "WORK-031", "HOME-002"), tickets))
+    }
+
+    @Test
+    fun `archiving takes the tickets and everything under them out of All`() {
+        val viewModel = viewModel()
+        viewModel.select("WORK-032")
+        viewModel.toggleSelected("WORK-033") // under WORK-032, so archiving the parent covers it
+
+        viewModel.archive(viewModel.state.value.selected)
+
+        assertEquals(listOf("archive WORK-032"), api.calls)
+        val state = viewModel.state.value
+        assertEquals(listOf("HOME-002", "HOME-003", "WORK-031"), state.shownTickets.map { it.key })
+        assertTrue(state.selected.isEmpty())
+        assertTrue(state.updating.isEmpty())
+    }
+
+    @Test
+    fun `the Archived view lists only archived tickets, Done included, with no filters`() {
+        api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
+
+        val state = AllViewModel(api, settings, archived = true).state.value
+
+        assertTrue(state.archived)
+        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), state.shownTickets.map { it.key })
+        assertFalse(state.filtersOpen)
+    }
+
+    @Test
+    fun `restoring and deleting from the Archived view`() {
+        api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
+        val viewModel = AllViewModel(api, settings, archived = true)
+
+        viewModel.restore(listOf("WORK-032"))
+        assertEquals(listOf("HOME-003"), viewModel.state.value.shownTickets.map { it.key })
+
+        viewModel.delete(listOf("HOME-003"))
+        assertTrue(viewModel.state.value.shownTickets.isEmpty())
+        assertTrue(api.tickets.none { it.key == "HOME-003" })
+        assertEquals(listOf("unarchive WORK-032", "delete HOME-003"), api.calls)
+    }
+
+    @Test
+    fun `when one of several fails, the others still go through and the error is shown`() {
+        val viewModel = viewModel()
+        api.failingKey = "HOME-002"
+
+        viewModel.archive(listOf("HOME-002", "WORK-031"))
+
+        val state = viewModel.state.value
+        assertEquals("Couldn't archive HOME-002 (500)", state.error)
+        assertEquals(listOf("archive WORK-031"), api.calls)
+        assertTrue(state.updating.isEmpty())
+    }
+
     // --- helpers ---
 
     private fun AllState.ticket(key: String) = sections.flatMap { it.tickets }.single { it.key == key }
@@ -352,13 +421,52 @@ class AllViewModelTest {
         val lastUpdate get() = updates.lastOrNull()
         var failNextUpdate: Exception? = null
 
+        // Archiving works like the server: a ticket's whole line goes with it
+        val archived = mutableSetOf<String>()
+        val calls = mutableListOf<String>() // e.g. "archive WORK-031"
+        var failingKey: String? = null      // answers 500 for this ticket
+
         override suspend fun listTickets(statuses: List<TicketStatus>): List<TicketResponse> {
             failLoad?.let { throw it }
             requestedStatuses = statuses
-            return tickets.filter { it.status in statuses }.sortedBy { it.key }
+            return tickets.filter { it.status in statuses && it.key !in archived }.sortedBy { it.key }
         }
 
+        override suspend fun listArchivedTickets() = tickets.filter { it.key in archived }.sortedBy { it.key }
+
+        override suspend fun archiveTicket(key: String) {
+            record("archive", key)
+            archived += withDescendants(key)
+        }
+
+        override suspend fun unarchiveTicket(key: String) {
+            record("unarchive", key)
+            archived -= withDescendants(key).toSet()
+            archived -= generateSequence(parentOf(key)) { parentOf(it) }.toSet()
+        }
+
+        override suspend fun deleteTicket(key: String) {
+            record("delete", key)
+            val gone = withDescendants(key).toSet()
+            tickets.removeAll { it.key in gone }
+            archived -= gone
+        }
+
+        private fun record(action: String, key: String) {
+            if (key == failingKey) throw HttpException(Response.error<Any>(500, "".toResponseBody()))
+            calls += "$action $key"
+        }
+
+        private fun parentOf(key: String) = tickets.firstOrNull { it.key == key }?.parentKey
+
+        private fun withDescendants(key: String): List<String> =
+            listOf(key) + tickets.filter { it.parentKey == key }.flatMap { withDescendants(it.key) }
+
         override suspend fun updateTicket(key: String, changes: JsonObject): TicketResponse =
+            error("not used by the All screen")
+
+        override suspend fun createCategory(request: CreateCategoryRequest): CategoryResponse = error("not used by the All screen")
+        override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
             error("not used by the All screen")
 
         override suspend fun categories() = listOf(

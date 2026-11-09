@@ -2,9 +2,11 @@ package io.github.josephmichaud.productivity.desktop.day
 
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
+import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
+import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
 import io.github.josephmichaud.productivity.shared.TicketStatus
@@ -244,6 +246,15 @@ class DayViewModelTest {
             error("not used by the day screen")
 
         override suspend fun updateTicket(key: String, changes: JsonObject): TicketResponse =
+            error("not used by the day screen")
+
+        override suspend fun listArchivedTickets(): List<TicketResponse> = error("not used by the day screen")
+        override suspend fun archiveTicket(key: String) = error("not used by the day screen")
+        override suspend fun unarchiveTicket(key: String) = error("not used by the day screen")
+        override suspend fun deleteTicket(key: String) = error("not used by the day screen")
+
+        override suspend fun createCategory(request: CreateCategoryRequest): CategoryResponse = error("not used by the day screen")
+        override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
             error("not used by the day screen")
 
         override suspend fun categories() = listOf(

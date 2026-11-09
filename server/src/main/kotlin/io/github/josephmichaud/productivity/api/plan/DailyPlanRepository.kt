@@ -14,6 +14,7 @@ interface DailyPlanRepository : JpaRepository<DailyPlanEntry, DailyPlanId> {
         join fetch t.category c
         left join fetch t.parent
         where e.id.planDate = :planDate
+          and t.archivedAt is null
         order by c.categoryKey, t.ticketNumber
         """
     )

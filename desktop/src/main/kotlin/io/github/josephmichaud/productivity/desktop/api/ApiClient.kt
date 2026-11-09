@@ -9,6 +9,7 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.PATCH
 import retrofit2.http.POST
@@ -30,8 +31,18 @@ interface BufferApi {
     @GET("api/categories")
     suspend fun categories(): List<CategoryResponse>
 
+    @POST("api/categories")
+    suspend fun createCategory(@Body request: CreateCategoryRequest): CategoryResponse
+
+    @PATCH("api/categories/{key}")
+    suspend fun updateCategory(@Path("key") key: String, @Body request: UpdateCategoryRequest): CategoryResponse
+
     @GET("api/tickets")
     suspend fun listTickets(@Query("status") statuses: List<TicketStatus>): List<TicketResponse>
+
+    /** Every archived ticket, whatever its status. */
+    @GET("api/tickets?archived=true")
+    suspend fun listArchivedTickets(): List<TicketResponse>
 
     /** [date] is an ISO date, e.g. 2026-10-27. */
     @GET("api/plan/{date}")
@@ -47,6 +58,18 @@ interface BufferApi {
      */
     @PATCH("api/tickets/{key}")
     suspend fun updateTicket(@Path("key") key: String, @Body changes: JsonObject): TicketResponse
+
+    /** Archives the ticket and everything under it. */
+    @POST("api/tickets/{key}/archive")
+    suspend fun archiveTicket(@Path("key") key: String)
+
+    /** Brings back the ticket, everything under it and any archived parents. */
+    @POST("api/tickets/{key}/unarchive")
+    suspend fun unarchiveTicket(@Path("key") key: String)
+
+    /** Permanently deletes an archived ticket and everything under it. */
+    @DELETE("api/tickets/{key}")
+    suspend fun deleteTicket(@Path("key") key: String)
 }
 
 /**

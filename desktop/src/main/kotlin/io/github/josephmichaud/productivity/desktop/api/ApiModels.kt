@@ -47,4 +47,18 @@ data class PlanEntryResponse(
 data class CategoryResponse(
     val key: String,
     val name: String,
+    val ticketCount: Int = 0, // tickets that aren't archived
+)
+
+@Serializable
+data class CreateCategoryRequest(
+    val key: String,
+    val name: String,
+)
+
+/** Fields left null aren't sent, so they stay as they are. A new key changes every ticket key in the category. */
+@Serializable
+data class UpdateCategoryRequest(
+    val key: String? = null,
+    val name: String? = null,
 )

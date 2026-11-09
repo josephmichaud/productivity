@@ -25,7 +25,7 @@ interface TicketRepository : JpaRepository<Ticket, Int> {
         select t from Ticket t
         join fetch t.category c
         left join fetch t.parent
-        where t.archivedAt is null
+        where ((:archived = true and t.archivedAt is not null) or (:archived = false and t.archivedAt is null))
           and t.status in :statuses
           and (:categoryKey is null or c.categoryKey = :categoryKey)
         order by c.categoryKey, t.ticketNumber
@@ -34,5 +34,8 @@ interface TicketRepository : JpaRepository<Ticket, Int> {
     fun search(
         @Param("statuses") statuses: Collection<TicketStatus>,
         @Param("categoryKey") categoryKey: String?,
+        @Param("archived") archived: Boolean,
     ): List<Ticket>
+
+    fun findByParent(parent: Ticket): List<Ticket>
 }

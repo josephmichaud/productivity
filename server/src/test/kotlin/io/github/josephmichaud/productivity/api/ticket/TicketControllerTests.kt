@@ -216,6 +216,88 @@ class TicketControllerTests {
         assertThat(patch("WORK-001", """{"parentKey": "WORK-001"}""")).hasStatus(HttpStatus.BAD_REQUEST)
     }
 
+    // --- archiving and deleting ---
+
+    @Test
+    fun `archive hides a ticket and everything under it, which archived=true lists`() {
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-002"}""")
+        post("""{"name": "Other", "category": "WORK"}""")
+
+        assertThat(mvc.post().uri("/api/tickets/WORK-001/archive").exchange()).hasStatus(HttpStatus.NO_CONTENT)
+
+        assertThat(mvc.get().uri("/api/tickets")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("WORK-004")
+        assertThat(mvc.get().uri("/api/tickets?archived=true")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("WORK-001", "WORK-002", "WORK-003")
+        assertThat(historyActions("WORK", 3)).containsExactly("CREATED", "ARCHIVED")
+    }
+
+    @Test
+    fun `archiving twice records it once`() {
+        post("""{"name": "Report"}""")
+
+        mvc.post().uri("/api/tickets/INBOX-001/archive").exchange()
+        assertThat(mvc.post().uri("/api/tickets/INBOX-001/archive").exchange()).hasStatus(HttpStatus.NO_CONTENT)
+
+        assertThat(historyActions("INBOX", 1)).containsExactly("CREATED", "ARCHIVED")
+    }
+
+    @Test
+    fun `unarchive brings back a ticket, everything under it and its archived parents`() {
+        post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-002"}""")
+        post("""{"name": "Sibling", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        mvc.post().uri("/api/tickets/WORK-001/archive").exchange()
+
+        assertThat(mvc.post().uri("/api/tickets/WORK-002/unarchive").exchange()).hasStatus(HttpStatus.NO_CONTENT)
+
+        // The sibling stays archived: only the story's own line up and down comes back
+        assertThat(mvc.get().uri("/api/tickets")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].key").asArray().containsExactly("WORK-001", "WORK-002", "WORK-003")
+        assertThat(historyActions("WORK", 1)).containsExactly("CREATED", "ARCHIVED", "UNARCHIVED")
+    }
+
+    @Test
+    fun `delete removes an archived ticket and everything under it`() {
+        post("""{"name": "Story", "category": "WORK", "type": "STORY"}""")
+        post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-001"}""")
+        mvc.post().uri("/api/tickets/WORK-001/archive").exchange()
+
+        assertThat(mvc.delete().uri("/api/tickets/WORK-001").exchange()).hasStatus(HttpStatus.NO_CONTENT)
+
+        assertThat(mvc.get().uri("/api/tickets/WORK-001")).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(mvc.get().uri("/api/tickets/WORK-002")).hasStatus(HttpStatus.NOT_FOUND)
+        assertThat(historyActions("WORK", 2)).isEmpty()
+    }
+
+    @Test
+    fun `delete refuses a ticket that isn't archived, or has something under it that isn't`() {
+        post("""{"name": "Story", "category": "WORK", "type": "STORY"}""")
+        post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-001"}""")
+
+        assertThat(mvc.delete().uri("/api/tickets/WORK-001").exchange()).hasStatus(HttpStatus.BAD_REQUEST)
+
+        jdbcClient.sql("UPDATE tickets SET archived_at = now() WHERE name = 'Story'").update()
+        assertThat(mvc.delete().uri("/api/tickets/WORK-001").exchange()).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(mvc.get().uri("/api/tickets/WORK-002")).hasStatusOk()
+    }
+
+    @Test
+    fun `archived tickets drop out of day plans`() {
+        post("""{"name": "Kept"}""")
+        post("""{"name": "Archived"}""")
+        mvc.put().uri("/api/plan/2026-10-27").contentType(MediaType.APPLICATION_JSON)
+            .content("""{"tickets": ["INBOX-001", "INBOX-002"]}""").exchange()
+
+        mvc.post().uri("/api/tickets/INBOX-002/archive").exchange()
+
+        assertThat(mvc.get().uri("/api/plan/2026-10-27")).hasStatusOk()
+            .bodyJson().extractingPath("$[*].ticket.key").asArray().containsExactly("INBOX-001")
+    }
+
     // --- helpers ---
 
     private fun post(json: String) =

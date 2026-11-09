@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -82,7 +83,8 @@ private val indentStep = 24.dp // per level a ticket sits under its parent
 
 /**
  * Every ticket in a compact table, one section per category, with the column headings always in view,
- * and a filters panel on the right that can be hidden.
+ * and a filters panel on the right that can be hidden. The Archived view uses the same table, with
+ * restoring and deleting in place of editing.
  */
 @Composable
 fun AllScreen(
@@ -109,13 +111,16 @@ private fun TicketTable(
     onAddChild: (TicketResponse) -> Unit,
     modifier: Modifier,
 ) {
+    // Tickets waiting for the "delete for good?" answer
+    var confirmingDelete by remember { mutableStateOf<List<TicketResponse>?>(null) }
+
     Column(modifier.fillMaxHeight()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = sidePadding, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("All tickets", style = MaterialTheme.typography.titleMedium)
+            Text(if (state.archived) "Archived" else "All tickets", style = MaterialTheme.typography.titleMedium)
             if (!state.loading || state.sections.isNotEmpty()) {
                 // "42 of 118" when filters hide some
                 val count = if (state.ticketCount == state.totalCount) "${state.totalCount}" else "${state.ticketCount} of ${state.totalCount}"
@@ -124,7 +129,9 @@ private fun TicketTable(
             Box(Modifier.weight(1f))
             if (state.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             TextButton(onClick = viewModel::refresh) { Text("Refresh") }
-            TextButton(onClick = viewModel::toggleFilters) { Text(if (state.filtersOpen) "Hide filters" else "Filters") }
+            if (!state.archived) {
+                TextButton(onClick = viewModel::toggleFilters) { Text(if (state.filtersOpen) "Hide filters" else "Filters") }
+            }
         }
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp))
@@ -137,7 +144,11 @@ private fun TicketTable(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 if (state.sections.isEmpty() && !state.loading && state.error == null) {
-                    val hint = if (state.totalCount == 0) "No tickets yet." else "Every ticket is Done. Tick Show Done to see them."
+                    val hint = when {
+                        state.archived -> "Nothing archived."
+                        state.totalCount == 0 -> "No tickets yet."
+                        else -> "Every ticket is Done. Tick Show Done to see them."
+                    }
                     item { Text(hint, Modifier.padding(sidePadding), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 state.sections.forEach { section ->
@@ -145,7 +156,14 @@ private fun TicketTable(
                         CategoryRow(section.categoryName, section.rows.size)
                     }
                     items(section.rows, key = { it.item.key }) { (ticket, depth) ->
-                        ContextMenuArea(items = { ticketMenu(state.menuTargets(ticket.key), onEdit, onAddChild) }) {
+                        ContextMenuArea(items = {
+                            val targets = state.menuTargets(ticket.key)
+                            if (state.archived) {
+                                archivedMenu(targets, onRestore = { viewModel.restore(it) }, onDelete = { confirmingDelete = targets })
+                            } else {
+                                ticketMenu(targets, onEdit, onAddChild, onArchive = { viewModel.archive(it) })
+                            }
+                        }) {
                             TicketRow(
                                 ticket,
                                 depth,
@@ -164,6 +182,41 @@ private fun TicketTable(
             )
         }
     }
+
+    confirmingDelete?.let { targets ->
+        ConfirmDeleteDialog(
+            targets,
+            onConfirm = {
+                viewModel.delete(targets.map { it.key })
+                confirmingDelete = null
+            },
+            onDismiss = { confirmingDelete = null },
+        )
+    }
+}
+
+/** Deleting can't be undone, unlike archiving, so it asks first. */
+@Composable
+private fun ConfirmDeleteDialog(targets: List<TicketResponse>, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (targets.size == 1) "Delete ${targets.single().key}?" else "Delete ${targets.size} tickets?") },
+        text = {
+            Text(
+                if (targets.size == 1) {
+                    "This permanently deletes \"${targets.single().name}\", along with anything under it, its history " +
+                        "and its day picks. It can't be undone."
+                } else {
+                    "This permanently deletes them, along with anything under them, their history and their day " +
+                        "picks. It can't be undone."
+                }
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Choices for which tickets the table shows. */
@@ -269,11 +322,12 @@ private fun onRowPress(event: PointerEvent, key: String, viewModel: AllViewModel
     }
 }
 
-/** The right-click menu for [targets]: one ticket, or every selected one. */
+/** The right-click menu in All for [targets]: one ticket, or every selected one. */
 private fun ticketMenu(
     targets: List<TicketResponse>,
     onEdit: (TicketResponse) -> Unit,
     onAddChild: (TicketResponse) -> Unit,
+    onArchive: (List<String>) -> Unit,
 ): List<ContextMenuItem> {
     val keys = targets.map { it.key }
     val single = targets.singleOrNull()
@@ -282,10 +336,27 @@ private fun ticketMenu(
     val addChild = single?.takeIf { it.type != TicketType.SUBTASK }?.let { parent ->
         ContextMenuItem("Add child ticket") { onAddChild(parent) }
     }
-    val copy = ContextMenuItem(if (keys.size == 1) "Copy key" else "Copy ${keys.size} keys") {
-        copyToClipboard(keys.joinToString(System.lineSeparator()))
-    }
-    return listOfNotNull(edit, addChild, copy)
+    val archive = ContextMenuItem(if (keys.size == 1) "Archive" else "Archive ${keys.size} tickets") { onArchive(keys) }
+    return listOfNotNull(edit, addChild, archive, copyItem(keys))
+}
+
+/** The right-click menu in Archived: bring tickets back, or delete them for good after asking. */
+private fun archivedMenu(
+    targets: List<TicketResponse>,
+    onRestore: (List<String>) -> Unit,
+    onDelete: () -> Unit,
+): List<ContextMenuItem> {
+    val keys = targets.map { it.key }
+    val count = if (keys.size == 1) "" else " ${keys.size} tickets"
+    return listOf(
+        ContextMenuItem("Restore$count") { onRestore(keys) },
+        ContextMenuItem("Delete$count…", onDelete),
+        copyItem(keys),
+    )
+}
+
+private fun copyItem(keys: List<String>) = ContextMenuItem(if (keys.size == 1) "Copy key" else "Copy ${keys.size} keys") {
+    copyToClipboard(keys.joinToString(System.lineSeparator()))
 }
 
 private fun copyToClipboard(text: String) =

@@ -52,11 +52,52 @@ class TicketService(
     fun get(key: String): TicketResponse = TicketResponse.from(findTicket(key))
 
     @Transactional(readOnly = true)
-    fun list(statuses: Collection<TicketStatus>?, categoryKey: String?): List<TicketResponse> =
+    fun list(statuses: Collection<TicketStatus>?, categoryKey: String?, archived: Boolean = false): List<TicketResponse> =
         ticketRepository.search(
             statuses = statuses?.takeIf { it.isNotEmpty() } ?: TicketStatus.entries,
             categoryKey = categoryKey?.uppercase(),
+            archived = archived,
         ).map(TicketResponse::from)
+
+    /**
+     * Hides the ticket and everything under it from normal views. Children go too, so none is left
+     * showing without its parent. Already archived tickets are left as they are.
+     */
+    fun archive(key: String) {
+        val now = Instant.now(clock)
+        withDescendants(findTicket(key)).filter { it.archivedAt == null }.forEach { ticket ->
+            ticket.archivedAt = now
+            historyRepository.save(TicketHistory(ticket, TicketAction.ARCHIVED))
+        }
+    }
+
+    /**
+     * Brings back the ticket and everything under it, plus any archived parents above it, so it
+     * shows in its place rather than without its parent.
+     */
+    fun unarchive(key: String) {
+        val ticket = findTicket(key)
+        (withDescendants(ticket) + ancestors(ticket)).filter { it.archivedAt != null }.forEach {
+            it.archivedAt = null
+            historyRepository.save(TicketHistory(it, TicketAction.UNARCHIVED))
+        }
+    }
+
+    /**
+     * Permanently deletes an archived ticket. The database deletes everything under it, and their
+     * history and day picks, with it, so it's only allowed once all of that is archived.
+     */
+    fun delete(key: String) {
+        val ticket = findTicket(key)
+        val notArchived = withDescendants(ticket).filter { it.archivedAt == null }
+        if (notArchived.isNotEmpty()) {
+            throw InvalidRequestException("Only archived tickets can be deleted: archive ${notArchived.joinToString { it.key }} first")
+        }
+        // Straight to the database, whose ON DELETE CASCADE does the rest. Removing it through JPA
+        // would trip over history rows already loaded that still point at it.
+        ticketRepository.flush()
+        jdbcClient.sql("DELETE FROM tickets WHERE ticket_id = :ticketId").param("ticketId", ticket.ticketId).update()
+    }
 
     /**
      * Applies a JSON Merge Patch: a field left out stays the same, a field sent as null is cleared
@@ -91,6 +132,13 @@ class TicketService(
         val (categoryKey, number) = match.destructured
         return ticketRepository.findByKey(categoryKey, number.toInt()) ?: throw NotFoundException("Ticket $key not found")
     }
+
+    /** The ticket, then its children, their children and so on. */
+    private fun withDescendants(ticket: Ticket): List<Ticket> =
+        listOf(ticket) + ticketRepository.findByParent(ticket).flatMap(::withDescendants)
+
+    /** The ticket's parent, its parent and so on up to the top. */
+    private fun ancestors(ticket: Ticket): List<Ticket> = generateSequence(ticket.parent) { it.parent }.toList()
 
     /** Takes the category's next ticket number in the same transaction as the insert. */
     private fun claimNextNumber(category: Category): Int =
