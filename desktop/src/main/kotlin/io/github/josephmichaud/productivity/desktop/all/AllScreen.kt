@@ -1,5 +1,7 @@
 package io.github.josephmichaud.productivity.desktop.all
 
+import androidx.compose.foundation.ContextMenuArea
+import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,28 +21,43 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +67,9 @@ import io.github.josephmichaud.productivity.desktop.ui.durationLabel
 import io.github.josephmichaud.productivity.desktop.ui.statusLabel
 import io.github.josephmichaud.productivity.desktop.ui.typeLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus
+import io.github.josephmichaud.productivity.shared.TicketType
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 
 // Table layout: Name takes the remaining width, the other columns are fixed so they line up
 private val keyWidth = 104.dp
@@ -60,12 +80,36 @@ private val rowHeight = 28.dp
 private val sidePadding = 16.dp
 private val indentStep = 24.dp // per level a ticket sits under its parent
 
-/** Every ticket in a compact table, one section per category, with the column headings always in view. */
+/**
+ * Every ticket in a compact table, one section per category, with the column headings always in view,
+ * and a filters panel on the right that can be hidden.
+ */
 @Composable
-fun AllScreen(viewModel: AllViewModel = viewModel { AllViewModel() }) {
+fun AllScreen(
+    viewModel: AllViewModel = viewModel { AllViewModel() },
+    onEdit: (TicketResponse) -> Unit = {},
+    onAddChild: (parent: TicketResponse) -> Unit = {},
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    Column(Modifier.fillMaxSize()) {
+    Row(Modifier.fillMaxSize()) {
+        TicketTable(state, viewModel, onEdit, onAddChild, Modifier.weight(1f))
+        if (state.filtersOpen) {
+            VerticalDivider()
+            FiltersPanel(state.showDone, viewModel::setShowDone)
+        }
+    }
+}
+
+@Composable
+private fun TicketTable(
+    state: AllState,
+    viewModel: AllViewModel,
+    onEdit: (TicketResponse) -> Unit,
+    onAddChild: (TicketResponse) -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.fillMaxHeight()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = sidePadding, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -73,36 +117,44 @@ fun AllScreen(viewModel: AllViewModel = viewModel { AllViewModel() }) {
         ) {
             Text("All tickets", style = MaterialTheme.typography.titleMedium)
             if (!state.loading || state.sections.isNotEmpty()) {
-                Text("${state.ticketCount}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // "42 of 118" when filters hide some
+                val count = if (state.ticketCount == state.totalCount) "${state.totalCount}" else "${state.ticketCount} of ${state.totalCount}"
+                Text(count, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Box(Modifier.weight(1f))
             if (state.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             TextButton(onClick = viewModel::refresh) { Text("Refresh") }
+            TextButton(onClick = viewModel::toggleFilters) { Text(if (state.filtersOpen) "Hide filters" else "Filters") }
         }
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp))
         }
 
-        HeaderRow()
+        HeaderRow(state.sort, viewModel::sortBy)
         HorizontalDivider()
 
         val listState = rememberLazyListState()
         Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 if (state.sections.isEmpty() && !state.loading && state.error == null) {
-                    item { Text("No tickets yet.", Modifier.padding(sidePadding), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    val hint = if (state.totalCount == 0) "No tickets yet." else "Every ticket is Done. Tick Show Done to see them."
+                    item { Text(hint, Modifier.padding(sidePadding), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 state.sections.forEach { section ->
                     item(key = "category-${section.categoryName}") {
                         CategoryRow(section.categoryName, section.rows.size)
                     }
                     items(section.rows, key = { it.item.key }) { (ticket, depth) ->
-                        TicketRow(
-                            ticket,
-                            depth,
-                            updating = ticket.key in state.updating,
-                            onSetStatus = { viewModel.setStatus(ticket.key, it) },
-                        )
+                        ContextMenuArea(items = { ticketMenu(state.menuTargets(ticket.key), onEdit, onAddChild) }) {
+                            TicketRow(
+                                ticket,
+                                depth,
+                                selected = ticket.key in state.selected,
+                                updating = ticket.key in state.updating,
+                                onPress = { event -> onRowPress(event, ticket.key, viewModel) },
+                                onSetStatus = { viewModel.setStatus(ticket.key, it) },
+                            )
+                        }
                     }
                 }
             }
@@ -114,16 +166,79 @@ fun AllScreen(viewModel: AllViewModel = viewModel { AllViewModel() }) {
     }
 }
 
+/** Choices for which tickets the table shows. */
 @Composable
-private fun HeaderRow() {
-    val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
+private fun FiltersPanel(showDone: Boolean, onShowDoneChange: (Boolean) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(200.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Filters", style = MaterialTheme.typography.titleSmall)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .toggleable(value = showDone, role = Role.Checkbox, onValueChange = onShowDoneChange)
+                .pointerHoverIcon(PointerIcon.Hand),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = showDone, onCheckedChange = null) // the whole row toggles it
+            Text("Show Done", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** Column headings; clicking one sorts by that column, with an arrow showing which way. */
+@Composable
+private fun HeaderRow(sort: TableSort?, onSort: (SortColumn) -> Unit) {
     TableRow(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
-        Cell("Name", Modifier.weight(1f), style, color)
-        Cell("Key", Modifier.width(keyWidth), style, color)
-        Cell("Type", Modifier.width(typeWidth), style, color)
-        Cell("Status", Modifier.width(statusWidth), style, color, TextAlign.Center) // over the centered tags
-        Cell("Estimate", Modifier.width(estimateWidth), style, color)
+        Heading("Name", SortColumn.NAME, sort, onSort, Modifier.weight(1f))
+        Heading("Key", SortColumn.KEY, sort, onSort, Modifier.width(keyWidth))
+        Heading("Type", SortColumn.TYPE, sort, onSort, Modifier.width(typeWidth))
+        Heading("Status", SortColumn.STATUS, sort, onSort, Modifier.width(statusWidth), centered = true) // over the centered tags
+        Heading("Estimate", SortColumn.ESTIMATE, sort, onSort, Modifier.width(estimateWidth))
+    }
+}
+
+/** One clickable column heading, with an arrow when the table is sorted by its column. */
+@Composable
+private fun Heading(
+    title: String,
+    column: SortColumn,
+    tableSort: TableSort?,
+    onSort: (SortColumn) -> Unit,
+    modifier: Modifier,
+    centered: Boolean = false,
+) {
+    val sort = tableSort?.takeIf { it.column == column }
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier
+            .fillMaxHeight()
+            .padding(end = 8.dp)
+            .clickable(onClickLabel = "Sort by $title") { onSort(column) }
+            .pointerHoverIcon(PointerIcon.Hand),
+        horizontalArrangement = if (centered) Arrangement.Center else Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = color,
+            maxLines = 1,
+        )
+        if (sort != null) {
+            Icon(
+                if (sort.descending) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                contentDescription = if (sort.descending) "Sorted descending" else "Sorted ascending",
+                tint = color,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 
@@ -143,12 +258,57 @@ private fun CategoryRow(name: String, count: Int) {
     }
 }
 
+/** Selects rows like File Explorer: click, Ctrl+click to add or remove, Shift+click for a range. */
+private fun onRowPress(event: PointerEvent, key: String, viewModel: AllViewModel) {
+    val modifiers = event.keyboardModifiers
+    when {
+        event.buttons.isSecondaryPressed -> viewModel.selectForMenu(key) // the right-click menu opens too
+        modifiers.isShiftPressed -> viewModel.selectRange(key)
+        modifiers.isCtrlPressed || modifiers.isMetaPressed -> viewModel.toggleSelected(key)
+        else -> viewModel.select(key)
+    }
+}
+
+/** The right-click menu for [targets]: one ticket, or every selected one. */
+private fun ticketMenu(
+    targets: List<TicketResponse>,
+    onEdit: (TicketResponse) -> Unit,
+    onAddChild: (TicketResponse) -> Unit,
+): List<ContextMenuItem> {
+    val keys = targets.map { it.key }
+    val single = targets.singleOrNull()
+    val edit = single?.let { ticket -> ContextMenuItem("Edit") { onEdit(ticket) } }
+    // Subtasks are the bottom level, so they can't have children
+    val addChild = single?.takeIf { it.type != TicketType.SUBTASK }?.let { parent ->
+        ContextMenuItem("Add child ticket") { onAddChild(parent) }
+    }
+    val copy = ContextMenuItem(if (keys.size == 1) "Copy key" else "Copy ${keys.size} keys") {
+        copyToClipboard(keys.joinToString(System.lineSeparator()))
+    }
+    return listOfNotNull(edit, addChild, copy)
+}
+
+private fun copyToClipboard(text: String) =
+    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+
 /** One ticket. Done tickets are dimmed so open work stands out. */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun TicketRow(ticket: TicketResponse, depth: Int, updating: Boolean, onSetStatus: (TicketStatus) -> Unit) {
+private fun TicketRow(
+    ticket: TicketResponse,
+    depth: Int,
+    selected: Boolean,
+    updating: Boolean,
+    onPress: (PointerEvent) -> Unit,
+    onSetStatus: (TicketStatus) -> Unit,
+) {
     val style = MaterialTheme.typography.bodyMedium
     val color = if (ticket.status == TicketStatus.DONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-    TableRow {
+    TableRow(
+        Modifier
+            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .onPointerEvent(PointerEventType.Press) { onPress(it) }
+    ) {
         Cell(ticket.name, Modifier.weight(1f).padding(start = indentStep * depth), style, color)
         Cell(ticket.key, Modifier.width(keyWidth), style, color)
         Cell(typeLabel(ticket.type), Modifier.width(typeWidth), style, color)
@@ -226,14 +386,6 @@ private fun TableRow(modifier: Modifier = Modifier, content: @Composable RowScop
 }
 
 @Composable
-private fun Cell(text: String, modifier: Modifier, style: TextStyle, color: Color, align: TextAlign = TextAlign.Start) {
-    Text(
-        text,
-        modifier.padding(end = 8.dp),
-        style = style,
-        color = color,
-        textAlign = align,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+private fun Cell(text: String, modifier: Modifier, style: TextStyle, color: Color) {
+    Text(text, modifier.padding(end = 8.dp), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

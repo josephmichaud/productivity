@@ -14,8 +14,37 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import retrofit2.HttpException
 import java.io.IOException
+
+/** The usual type one level down: Project to Epic, Epic to Story, anything else to Subtask. */
+fun childType(parentType: TicketType): TicketType = when (parentType) {
+    TicketType.PROJECT -> TicketType.EPIC
+    TicketType.EPIC -> TicketType.STORY
+    else -> TicketType.SUBTASK
+}
+
+/**
+ * The PATCH body for changing [original] to these values: only the fields that differ, with null
+ * clearing a description or estimate. Empty when nothing changed.
+ */
+fun ticketChanges(
+    original: TicketResponse,
+    name: String,
+    type: TicketType,
+    status: TicketStatus,
+    description: String?,
+    estimateMinutes: Int?,
+): JsonObject = buildJsonObject {
+    if (name != original.name) put("name", name)
+    if (type != original.type) put("type", type.name)
+    if (status != original.status) put("status", status.name)
+    if (description != original.description) put("description", description)
+    if (estimateMinutes != original.estimateMinutes) put("estimateMinutes", estimateMinutes)
+}
 
 data class QuickAddState(
     // Cleared after each ticket
@@ -29,15 +58,42 @@ data class QuickAddState(
     val status: TicketStatus = TicketStatus.BACKLOG,
     val showDetails: Boolean = false,
 
+    val parent: TicketResponse? = null,  // new tickets go under it, in its category
+    val editing: TicketResponse? = null, // changing this ticket instead of adding
+    val saved: Boolean = false,          // the edit went through, so the form can close
+
     val categories: List<CategoryResponse> = listOf(CategoryResponse("INBOX", "Inbox")),
     val added: List<TicketResponse> = emptyList(), // newest first
     val saving: Boolean = false,
     val error: String? = null,
 )
 
-class QuickAddViewModel(private val api: BufferApi = ApiClient.api) : ViewModel() {
+/**
+ * Adds tickets one after another, either anywhere or all under one [parent]. Given [editing]
+ * instead, the same form changes that ticket and is done after one save.
+ */
+class QuickAddViewModel(
+    private val api: BufferApi = ApiClient.api,
+    parent: TicketResponse? = null,
+    editing: TicketResponse? = null,
+) : ViewModel() {
 
-    private val _state = MutableStateFlow(QuickAddState())
+    private val _state = MutableStateFlow(
+        when {
+            editing != null -> QuickAddState(
+                text = editing.name,
+                description = editing.description.orEmpty(),
+                estimateText = editing.estimateMinutes?.toString().orEmpty(),
+                categoryKey = editing.category,
+                type = editing.type,
+                status = editing.status,
+                showDetails = true, // the description and estimate are part of what's being edited
+                editing = editing,
+            )
+            parent != null -> QuickAddState(parent = parent, categoryKey = parent.category, type = childType(parent.type))
+            else -> QuickAddState()
+        }
+    )
     val state: StateFlow<QuickAddState> = _state.asStateFlow()
 
     init {
@@ -52,7 +108,10 @@ class QuickAddViewModel(private val api: BufferApi = ApiClient.api) : ViewModel(
     fun onStatusChange(status: TicketStatus) = _state.update { it.copy(status = status) }
     fun toggleDetails() = _state.update { it.copy(showDetails = !it.showDetails) }
 
-    /** Creates a ticket from the current fields, then clears the per-ticket ones for the next. */
+    /**
+     * Adding: creates a ticket from the current fields, then clears the per-ticket ones for the next.
+     * Editing: sends whatever changed, then marks the form saved.
+     */
     fun submit() {
         val current = _state.value
         val name = current.text.trim()
@@ -60,6 +119,10 @@ class QuickAddViewModel(private val api: BufferApi = ApiClient.api) : ViewModel(
         val estimate = current.estimateText.takeIf { it.isNotEmpty() }?.toIntOrNull()
         if (current.estimateText.isNotEmpty() && estimate == null) {
             _state.update { it.copy(error = "Estimate is too large") }
+            return
+        }
+        current.editing?.let { original ->
+            save(original, ticketChanges(original, name, current.type, current.status, current.description.trim().takeIf { it.isNotEmpty() }, estimate))
             return
         }
 
@@ -70,6 +133,7 @@ class QuickAddViewModel(private val api: BufferApi = ApiClient.api) : ViewModel(
             status = current.status,
             description = current.description.trim().takeIf { it.isNotEmpty() },
             estimateMinutes = estimate,
+            parentKey = current.parent?.key,
         )
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
@@ -85,6 +149,24 @@ class QuickAddViewModel(private val api: BufferApi = ApiClient.api) : ViewModel(
                 _state.update { it.copy(saving = false, error = "Can't reach the server") }
             } catch (e: HttpException) {
                 _state.update { it.copy(saving = false, error = "Server error (${e.code()})") }
+            }
+        }
+    }
+
+    private fun save(original: TicketResponse, changes: JsonObject) {
+        if (changes.isEmpty()) {
+            _state.update { it.copy(saved = true) }
+            return
+        }
+        _state.update { it.copy(saving = true, error = null) }
+        viewModelScope.launch {
+            try {
+                api.updateTicket(original.key, changes)
+                _state.update { it.copy(saving = false, saved = true) }
+            } catch (e: IOException) {
+                _state.update { it.copy(saving = false, error = "Can't reach the server") }
+            } catch (e: HttpException) {
+                _state.update { it.copy(saving = false, error = "Couldn't save ${original.key} (${e.code()})") }
             }
         }
     }

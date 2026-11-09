@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,12 +52,15 @@ import io.github.josephmichaud.productivity.shared.TicketType
 
 /**
  * Type a name and press Enter to add a ticket. Category, type and status stay set between tickets;
- * description and estimate are per ticket, under "More details".
+ * description and estimate are per ticket, under "More details". When editing, the same form shows
+ * the ticket's values, and Enter or Save saves them.
  */
 @Composable
 fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel() }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
+
+    val editing = state.editing != null
 
     // Adding starts with typing
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -65,7 +69,7 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
         OutlinedTextField(
             value = state.text,
             onValueChange = viewModel::onTextChange,
-            label = { Text("New ticket") },
+            label = { Text(if (editing) "Name" else "New ticket") },
             singleLine = true,
             trailingIcon = {
                 if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -78,14 +82,27 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
             },
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OptionDropdown(
-                label = "Category",
-                options = state.categories.map { it.key },
-                selected = state.categoryKey,
-                optionLabel = { key -> state.categories.firstOrNull { it.key == key }?.name ?: key },
-                onSelect = viewModel::onCategoryChange,
+        // A child has to be in its parent's category, so the parent takes the category's place
+        state.parent?.let { parent ->
+            Text(
+                "Under ${parent.key} · ${parent.name}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Moving a ticket to another category is its own change (BUFFER-049), so editing leaves it out
+            if (state.parent == null && !editing) {
+                OptionDropdown(
+                    label = "Category",
+                    options = state.categories.map { it.key },
+                    selected = state.categoryKey,
+                    optionLabel = { key -> state.categories.firstOrNull { it.key == key }?.name ?: key },
+                    onSelect = viewModel::onCategoryChange,
+                )
+            }
             OptionDropdown(
                 label = "Type",
                 options = TicketType.entries,
@@ -93,7 +110,17 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
                 optionLabel = ::typeLabel,
                 onSelect = viewModel::onTypeChange,
             )
-            StatusSelector(selected = state.status, onSelect = viewModel::onStatusChange)
+            if (editing) {
+                OptionDropdown(
+                    label = "Status",
+                    options = TicketStatus.entries,
+                    selected = state.status,
+                    optionLabel = ::statusLabel,
+                    onSelect = viewModel::onStatusChange,
+                )
+            } else {
+                StatusSelector(selected = state.status, onSelect = viewModel::onStatusChange)
+            }
         }
 
         TextButton(onClick = viewModel::toggleDetails) {
@@ -119,18 +146,20 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
         Button(
             onClick = {
                 viewModel.submit()
-                focus.requestFocus() // ready for the next name
+                if (!editing) focus.requestFocus() // ready for the next name
             },
             enabled = state.text.isNotBlank() && !state.saving,
             modifier = Modifier.align(Alignment.End),
-        ) { Text("Add") }
+        ) { Text(if (editing) "Save" else "Add") }
 
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            items(state.added, key = { it.key }) { ticket ->
-                ListItem(
-                    headlineContent = { Text(ticket.name) },
-                    supportingContent = { Text("${ticket.key} · ${typeLabel(ticket.type)} · ${statusLabel(ticket.status)}") },
-                )
+        if (!editing) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                items(state.added, key = { it.key }) { ticket ->
+                    ListItem(
+                        headlineContent = { Text(ticket.name) },
+                        supportingContent = { Text("${ticket.key} · ${typeLabel(ticket.type)} · ${statusLabel(ticket.status)}") },
+                    )
+                }
             }
         }
     }

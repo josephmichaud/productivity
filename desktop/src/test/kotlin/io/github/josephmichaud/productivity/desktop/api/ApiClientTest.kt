@@ -2,6 +2,8 @@ package io.github.josephmichaud.productivity.desktop.api
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import kotlin.test.AfterTest
@@ -53,6 +55,26 @@ class ApiClientTest {
         assertEquals("/api/tickets", request.path)
         assertEquals("""{"name":"Write report","category":"WORK"}""", request.body.readUtf8())
         assertEquals("WORK-001", ticket.key)
+    }
+
+    @Test
+    fun `an edit sends only its changes, with null to clear a field`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setBody("""{"key":"WORK-001","category":"WORK","type":"TASK","status":"TODO","name":"Write report"}""")
+                .setHeader("Content-Type", "application/json")
+        )
+        val api = createBufferApi(server.url("/").toString(), json, "token")
+
+        api.updateTicket("WORK-001", buildJsonObject {
+            put("name", "Write report")
+            put("description", null as String?)
+        })
+
+        val request = server.takeRequest()
+        assertEquals("PATCH", request.method)
+        assertEquals("/api/tickets/WORK-001", request.path)
+        assertEquals("""{"name":"Write report","description":null}""", request.body.readUtf8())
     }
 
     @Test

@@ -2,6 +2,7 @@ package io.github.josephmichaud.productivity.desktop.api
 
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -38,6 +39,14 @@ interface BufferApi {
 
     @PATCH("api/tickets/{key}")
     suspend fun updateStatus(@Path("key") key: String, @Body request: UpdateStatusRequest): TicketResponse
+
+    /**
+     * Changes the fields in [changes] and leaves the rest as they are; a field set to null is
+     * cleared. A plain JSON object, because a data class can't tell "leave out" from "clear".
+     * Build it with ticketChanges().
+     */
+    @PATCH("api/tickets/{key}")
+    suspend fun updateTicket(@Path("key") key: String, @Body changes: JsonObject): TicketResponse
 }
 
 /**

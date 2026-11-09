@@ -14,6 +14,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -147,11 +150,105 @@ class QuickAddViewModelTest {
         assertEquals(listOf("Write report"), state.added.map { it.name })
     }
 
+    @Test
+    fun `children default to the type one level down`() {
+        assertEquals(TicketType.EPIC, childType(TicketType.PROJECT))
+        assertEquals(TicketType.STORY, childType(TicketType.EPIC))
+        assertEquals(TicketType.SUBTASK, childType(TicketType.STORY))
+        assertEquals(TicketType.SUBTASK, childType(TicketType.TASK))
+        assertEquals(TicketType.SUBTASK, childType(TicketType.BUG))
+    }
+
+    @Test
+    fun `adding under a parent uses its category and sends it as the parent`() {
+        val parent = TicketResponse(key = "WORK-031", category = "WORK", type = TicketType.EPIC, status = TicketStatus.TODO, name = "Launch")
+        val viewModel = QuickAddViewModel(api, parent = parent)
+        assertEquals("WORK", viewModel.state.value.categoryKey)
+        assertEquals(TicketType.STORY, viewModel.state.value.type)
+
+        viewModel.onTextChange("Send invites")
+        viewModel.submit()
+
+        assertEquals(CreateTicketRequest("Send invites", "WORK", TicketType.STORY, parentKey = "WORK-031"), api.lastRequest)
+    }
+
+    // --- editing ---
+
+    private val original = TicketResponse(
+        key = "WORK-031",
+        category = "WORK",
+        type = TicketType.TASK,
+        status = TicketStatus.TODO,
+        name = "Write report",
+        description = "For the team",
+        estimateMinutes = 60,
+    )
+
+    @Test
+    fun `changes hold only the fields that differ, and null clears`() {
+        assertEquals(JsonObject(emptyMap()), ticketChanges(original, "Write report", TicketType.TASK, TicketStatus.TODO, "For the team", 60))
+        assertEquals(
+            buildJsonObject {
+                put("name", "Write the report")
+                put("status", "IN_PROGRESS")
+                put("description", null as String?)
+            },
+            ticketChanges(original, "Write the report", TicketType.TASK, TicketStatus.IN_PROGRESS, null, 60),
+        )
+    }
+
+    @Test
+    fun `editing starts from the ticket's values and saves only what changed`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        val start = viewModel.state.value
+        assertEquals("Write report", start.text)
+        assertEquals("For the team", start.description)
+        assertEquals("60", start.estimateText)
+        assertTrue(start.showDetails)
+
+        viewModel.onEstimateChange("")
+        viewModel.onTypeChange(TicketType.BUG)
+        viewModel.submit()
+
+        assertEquals("WORK-031" to buildJsonObject {
+            put("type", "BUG")
+            put("estimateMinutes", null as Int?)
+        }, api.lastUpdate)
+        assertTrue(viewModel.state.value.saved)
+        assertNull(api.lastRequest) // nothing created
+    }
+
+    @Test
+    fun `saving an edit with no changes just closes`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+
+        viewModel.submit()
+
+        assertNull(api.lastUpdate)
+        assertTrue(viewModel.state.value.saved)
+    }
+
+    @Test
+    fun `a failed edit is shown and keeps the form open`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        api.failNextUpdate = IOException("offline")
+        viewModel.onTextChange("Write the report")
+
+        viewModel.submit()
+
+        val state = viewModel.state.value
+        assertEquals("Can't reach the server", state.error)
+        assertFalse(state.saved)
+        assertEquals("Write the report", state.text)
+    }
+
     /** In-memory stand-in for the server that records what the view model sends. */
     private class FakeApi : BufferApi {
         var lastRequest: CreateTicketRequest? = null
         var failNextCreate: Exception? = null
         var createGate: CompletableDeferred<Unit>? = null
+        var lastUpdate: Pair<String, JsonObject>? = null
+        var failNextUpdate: Exception? = null
         private var nextNumber = 1
 
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse {
@@ -165,6 +262,12 @@ class QuickAddViewModelTest {
                 status = request.status,
                 name = request.name,
             )
+        }
+
+        override suspend fun updateTicket(key: String, changes: JsonObject): TicketResponse {
+            failNextUpdate?.let { failNextUpdate = null; throw it }
+            lastUpdate = key to changes
+            return TicketResponse(key = key, category = "WORK", type = TicketType.TASK, status = TicketStatus.TODO, name = "")
         }
 
         override suspend fun categories() = listOf(

@@ -10,6 +10,7 @@ import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -240,6 +241,9 @@ class DayViewModelTest {
         var failNextUpdate: Exception? = null
 
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse =
+            error("not used by the day screen")
+
+        override suspend fun updateTicket(key: String, changes: JsonObject): TicketResponse =
             error("not used by the day screen")
 
         override suspend fun categories() = listOf(

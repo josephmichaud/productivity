@@ -16,6 +16,7 @@ data class CreateTicketRequest(
     val status: TicketStatus = TicketStatus.BACKLOG,
     val description: String? = null,
     val estimateMinutes: Int? = null,
+    val parentKey: String? = null, // must be in the same category
 )
 
 @Serializable
@@ -26,6 +27,7 @@ data class TicketResponse(
     val status: TicketStatus,
     val name: String,
     val parentKey: String? = null,
+    val description: String? = null,
     val estimateMinutes: Int? = null,
 )
 
