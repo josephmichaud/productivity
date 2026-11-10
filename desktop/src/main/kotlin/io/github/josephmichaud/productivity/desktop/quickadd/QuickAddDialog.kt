@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -38,10 +37,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 
 /**
- * The add form as a pop-up over the current screen, adding anywhere (starting in [categoryKey]) or
- * under [parent], or changing
- * [editing]. Each time it opens the form starts fresh; Esc, the close button or clicking outside
- * closes it, and so does saving an edit.
+ * The add form as a pop-up over the current screen, adding a ticket anywhere (starting in
+ * [categoryKey]) or under [parent], or changing [editing]. Each time it opens the form starts fresh;
+ * it closes once the ticket is saved, or on Esc, the close button or a click outside.
  */
 @Composable
 fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, categoryKey: String? = null, onClose: () -> Unit) {
@@ -57,9 +55,7 @@ fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, categoryKe
         Surface(
             Modifier
                 .width(600.dp)
-                // Editing fits its content, up to what the window allows; adding keeps room for
-                // the list of tickets added so far
-                .then(if (editing != null) Modifier.heightIn(max = 640.dp) else Modifier.height(560.dp))
+                .heightIn(max = 640.dp) // fits the form, up to what the window allows
                 .onPreviewKeyEvent { event ->
                 val escape = event.key == Key.Escape && event.type == KeyEventType.KeyDown
                 if (escape) onClose()

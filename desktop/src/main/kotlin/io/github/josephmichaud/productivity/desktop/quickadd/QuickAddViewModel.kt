@@ -47,12 +47,9 @@ fun ticketChanges(
 }
 
 data class QuickAddState(
-    // Cleared after each ticket
     val text: String = "",
     val description: String = "",
     val estimateText: String = "",
-
-    // Kept between tickets, for adding several of the same kind in a row
     val categoryKey: String = "INBOX",
     val type: TicketType = TicketType.TASK,
     val status: TicketStatus = TicketStatus.BACKLOG,
@@ -60,17 +57,16 @@ data class QuickAddState(
 
     val parent: TicketResponse? = null,  // new tickets go under it, in its category
     val editing: TicketResponse? = null, // changing this ticket instead of adding
-    val saved: Boolean = false,          // the edit went through, so the form can close
+    val saved: Boolean = false,          // the add or edit went through, so the form can close
 
     val categories: List<CategoryResponse> = listOf(CategoryResponse("INBOX", "Inbox")),
-    val added: List<TicketResponse> = emptyList(), // newest first
     val saving: Boolean = false,
     val error: String? = null,
 )
 
 /**
- * Adds tickets one after another, either anywhere (starting in [categoryKey], if given) or all under
- * one [parent]. Given [editing] instead, the same form changes that ticket and is done after one save.
+ * Adds a ticket, either anywhere (starting in [categoryKey], if given) or under [parent]. Given
+ * [editing] instead, the same form changes that ticket. Either way it's done after one save.
  */
 class QuickAddViewModel(
     private val api: BufferApi = ApiClient.api,
@@ -110,10 +106,7 @@ class QuickAddViewModel(
     fun onStatusChange(status: TicketStatus) = _state.update { it.copy(status = status) }
     fun toggleDetails() = _state.update { it.copy(showDetails = !it.showDetails) }
 
-    /**
-     * Adding: creates a ticket from the current fields, then clears the per-ticket ones for the next.
-     * Editing: sends whatever changed, then marks the form saved.
-     */
+    /** Adding creates a ticket from the fields; editing sends whatever changed. Then the form is saved. */
     fun submit() {
         val current = _state.value
         val name = current.text.trim()
@@ -140,12 +133,8 @@ class QuickAddViewModel(
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             try {
-                val ticket = api.createTicket(request)
-                _state.update {
-                    // The server can take a while to wake up, so the next name may already be typed
-                    val text = if (it.text == current.text) "" else it.text
-                    it.copy(text = text, description = "", estimateText = "", added = listOf(ticket) + it.added, saving = false)
-                }
+                api.createTicket(request)
+                _state.update { it.copy(saving = false, saved = true) }
             } catch (e: IOException) {
                 // Keep everything typed, so nothing is lost
                 _state.update { it.copy(saving = false, error = "Can't reach the server") }

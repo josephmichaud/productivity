@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.Button
@@ -19,7 +17,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,9 +50,8 @@ import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 
 /**
- * Type a name and press Enter to add a ticket. Category, type and status stay set between tickets;
- * description and estimate are per ticket, under "More details". When editing, the same form shows
- * the ticket's values, and Enter or Save saves them.
+ * Type a name and press Enter to add a ticket; the description and estimate are under "More details".
+ * When editing, the same form shows the ticket's values, and Enter or Save saves them.
  */
 @Composable
 fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel() }) {
@@ -67,8 +63,7 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
     // Adding starts with typing
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    // The fields scroll when they don't fit, so the Add/Save button below them always stays in view.
-    // When adding, the list of added tickets shares the leftover height with them.
+    // The fields scroll when they don't fit, so the Add/Save button below them always stays in view
     Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(
             Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -154,24 +149,10 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
         }
 
         Button(
-            onClick = {
-                viewModel.submit()
-                if (!editing) focus.requestFocus() // ready for the next name
-            },
+            onClick = viewModel::submit,
             enabled = state.text.isNotBlank() && !state.saving,
             modifier = Modifier.align(Alignment.End),
         ) { Text(if (editing) "Save" else "Add") }
-
-        if (!editing) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                items(state.added, key = { it.key }) { ticket ->
-                    ListItem(
-                        headlineContent = { Text(ticket.name) },
-                        supportingContent = { Text("${ticket.key} · ${typeLabel(ticket.type)} · ${statusLabel(ticket.status)}") },
-                    )
-                }
-            }
-        }
     }
 }
 

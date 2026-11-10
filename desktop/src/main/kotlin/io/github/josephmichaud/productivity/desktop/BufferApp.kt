@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,22 +36,22 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.josephmichaud.productivity.desktop.all.AllScreen
 import io.github.josephmichaud.productivity.desktop.all.AllViewModel
+import io.github.josephmichaud.productivity.desktop.all.StatusView
 import io.github.josephmichaud.productivity.desktop.categories.CategoriesScreen
 import io.github.josephmichaud.productivity.desktop.categories.CategoriesViewModel
-import io.github.josephmichaud.productivity.desktop.day.DayScreen
-import io.github.josephmichaud.productivity.desktop.day.DayViewModel
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.quickadd.QuickAddDialog
 import io.github.josephmichaud.productivity.desktop.settings.LocalSettings
 import io.github.josephmichaud.productivity.desktop.ui.ArchiveIcon
 import io.github.josephmichaud.productivity.desktop.ui.FolderIcon
 
+// Today (DayScreen) is left out for now, until it's rebuilt in the table's style
 private enum class AppScreen(val label: String, val icon: ImageVector) {
     ALL("All", Icons.AutoMirrored.Filled.List),
-    TODAY("Today", Icons.Filled.DateRange),
     ARCHIVED("Archived", ArchiveIcon),
     CATEGORIES("Categories", FolderIcon),
 }
@@ -68,22 +67,24 @@ private const val SIDEBAR_EXPANDED = "sidebar.expanded" // settings key
 
 /**
  * App shell: a sidebar of screens on the left, which expands to show their names, and the chosen
- * screen. Adding and editing tickets open as a pop-up over it.
+ * screen. Under All, the expanded sidebar lists views that set All's status filter. Adding and
+ * editing tickets open as a pop-up over it.
  */
 @Composable
 fun BufferApp() {
     var screen by remember { mutableStateOf(AppScreen.ALL) }
     var form by remember { mutableStateOf<TicketForm?>(null) }
     var expanded by remember { mutableStateOf(LocalSettings.getBoolean(SIDEBAR_EXPANDED, true)) }
-    val dayViewModel = viewModel { DayViewModel() }
     // Two tables from the same view model class, so each needs its own key
     val allViewModel = viewModel(key = "all") { AllViewModel() }
     val archivedViewModel = viewModel(key = "archived") { AllViewModel(archived = true) }
     val categoriesViewModel = viewModel { CategoriesViewModel() }
+    val allState by allViewModel.state.collectAsStateWithLifecycle()
 
     Row(Modifier.fillMaxSize()) {
         Sidebar(
             current = screen,
+            currentView = allState.view,
             expanded = expanded,
             onToggle = {
                 expanded = !expanded
@@ -92,12 +93,18 @@ fun BufferApp() {
             onSelect = { option ->
                 // The other screens may have changed tickets, so lists reload on the way in
                 if (option != screen) when (option) {
-                    AppScreen.TODAY -> dayViewModel.refresh()
                     AppScreen.ALL -> allViewModel.refresh()
                     AppScreen.ARCHIVED -> archivedViewModel.refresh()
                     AppScreen.CATEGORIES -> categoriesViewModel.refresh()
                 }
+                // All itself means every status; its views below narrow that
+                if (option == AppScreen.ALL) allViewModel.showAllStatuses()
                 screen = option
+            },
+            onSelectView = { view ->
+                if (screen != AppScreen.ALL) allViewModel.refresh()
+                allViewModel.showView(view)
+                screen = AppScreen.ALL
             },
             onAdd = { form = TicketForm() },
         )
@@ -110,7 +117,6 @@ fun BufferApp() {
                     onAddChild = { form = TicketForm(parent = it) },
                     onAddInCategory = { form = TicketForm(categoryKey = it) },
                 )
-                AppScreen.TODAY -> DayScreen(dayViewModel)
                 AppScreen.ARCHIVED -> AllScreen(archivedViewModel)
                 AppScreen.CATEGORIES -> CategoriesScreen(categoriesViewModel)
             }
@@ -127,7 +133,6 @@ fun BufferApp() {
                 // So new and changed tickets show up
                 when (screen) {
                     AppScreen.ALL -> allViewModel.refresh()
-                    AppScreen.TODAY -> dayViewModel.refresh()
                     AppScreen.CATEGORIES -> categoriesViewModel.refresh() // ticket counts
                     AppScreen.ARCHIVED -> Unit // the pop-up only opens from the other screens
                 }
@@ -139,9 +144,11 @@ fun BufferApp() {
 @Composable
 private fun Sidebar(
     current: AppScreen,
+    currentView: StatusView?,
     expanded: Boolean,
     onToggle: () -> Unit,
     onSelect: (AppScreen) -> Unit,
+    onSelectView: (StatusView) -> Unit,
     onAdd: () -> Unit,
 ) {
     Column(
@@ -156,15 +163,32 @@ private fun Sidebar(
             Icon(Icons.Filled.Menu, contentDescription = if (expanded) "Collapse sidebar" else "Expand sidebar")
         }
         AppScreen.entries.forEach { option ->
-            SidebarItem(option.label, option.icon, selected = option == current, expanded = expanded, onClick = { onSelect(option) })
+            // All is highlighted when its filter isn't one of its views
+            val selected = option == current && !(option == AppScreen.ALL && currentView != null)
+            SidebarItem(option.label, option.icon, selected = selected, expanded = expanded, onClick = { onSelect(option) })
+            // The views only fit with names, so they're hidden while the sidebar is narrow
+            if (option == AppScreen.ALL && expanded) {
+                StatusView.entries.forEach { view ->
+                    SidebarItem(
+                        view.label,
+                        icon = null,
+                        selected = current == AppScreen.ALL && currentView == view,
+                        expanded = true,
+                        onClick = { onSelectView(view) },
+                    )
+                }
+            }
         }
         SidebarItem("Add", Icons.Filled.Add, selected = false, expanded = expanded, onClick = onAdd) // opens the pop-up
     }
 }
 
-/** One sidebar entry: its icon, plus its name when the sidebar is expanded. */
+/**
+ * One sidebar entry: its icon, plus its name when the sidebar is expanded. Without an icon it's a
+ * view under the entry above, with its name lined up under that entry's name.
+ */
 @Composable
-private fun SidebarItem(label: String, icon: ImageVector, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
+private fun SidebarItem(label: String, icon: ImageVector?, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val content = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
     Row(
@@ -179,7 +203,18 @@ private fun SidebarItem(label: String, icon: ImageVector, selected: Boolean, exp
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, contentDescription = if (expanded) null else label, tint = content, modifier = Modifier.size(20.dp))
-        if (expanded) Text(label, color = content, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        if (icon != null) {
+            Icon(icon, contentDescription = if (expanded) null else label, tint = content, modifier = Modifier.size(20.dp))
+        } else {
+            Box(Modifier.size(20.dp)) // the icon's space
+        }
+        if (expanded) {
+            Text(
+                label,
+                color = content,
+                style = if (icon != null) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+            )
+        }
     }
 }

@@ -188,6 +188,24 @@ class AllViewModelTest {
         assertEquals(setOf(TicketStatus.DONE), decodeStatuses("DONE,SOMEDAY"))
     }
 
+    @Test
+    fun `the sidebar views set the filter, and the filter tells which view it is`() {
+        val viewModel = viewModel()
+        fun keys() = viewModel.state.value.shownTickets.map { it.key }
+
+        viewModel.showView(StatusView.ACTIVE)
+        assertEquals(StatusView.ACTIVE, viewModel.state.value.view)
+        assertEquals(listOf("WORK-031", "WORK-032"), keys()) // In Progress and To-Do
+
+        viewModel.showView(StatusView.BACKLOG)
+        assertEquals(listOf("HOME-002"), keys())
+
+        viewModel.showAllStatuses()
+        assertNull(viewModel.state.value.view)
+        viewModel.showOnly(TicketStatus.DONE) // the same as the Done view, however it was set
+        assertEquals(StatusView.DONE, viewModel.state.value.view)
+    }
+
     // --- sorting ---
 
     @Test
@@ -316,6 +334,75 @@ class AllViewModelTest {
         viewModel.toggleStatusShown(TicketStatus.DONE)
 
         assertEquals(setOf("HOME-002"), viewModel.state.value.selected)
+    }
+
+    // --- the arrow keys ---
+
+    @Test
+    fun `Up and Down move through the shown rows, across categories, and stop at the ends`() {
+        val viewModel = viewModel()
+        fun cursor() = viewModel.state.value.cursor
+
+        viewModel.moveCursor(1) // no cursor yet: starts at the top
+        assertEquals("HOME-002", cursor())
+        viewModel.moveCursor(1)
+        viewModel.moveCursor(1)
+        assertEquals("WORK-031", cursor())
+        assertEquals(setOf("WORK-031"), viewModel.state.value.selected)
+
+        viewModel.moveCursorToEnd(last = true)
+        viewModel.moveCursor(1)
+        assertEquals("WORK-033", cursor())
+        viewModel.moveCursorToEnd(last = false)
+        viewModel.moveCursor(-1)
+        assertEquals("HOME-002", cursor())
+    }
+
+    @Test
+    fun `Shift with the arrows grows the selection from where it started`() {
+        val viewModel = viewModel()
+        viewModel.select("HOME-003")
+
+        viewModel.moveCursor(1, extend = true)
+        viewModel.moveCursor(1, extend = true)
+        assertEquals(setOf("HOME-003", "WORK-031", "WORK-032"), viewModel.state.value.selected)
+
+        viewModel.moveCursor(-1, extend = true)
+        assertEquals(setOf("HOME-003", "WORK-031"), viewModel.state.value.selected)
+        assertEquals("WORK-031", viewModel.state.value.cursor)
+    }
+
+    @Test
+    fun `Right expands or steps into the first child, Left collapses or steps out to the parent`() {
+        val viewModel = viewModel()
+        fun cursor() = viewModel.state.value.cursor
+        viewModel.select("WORK-032") // open, with WORK-033 under it
+
+        viewModel.expandOrEnter()
+        assertEquals("WORK-033", cursor())
+        viewModel.collapseOrLeave() // WORK-033 has no children, so out to its parent
+        assertEquals("WORK-032", cursor())
+        viewModel.collapseOrLeave()
+        assertFalse("WORK-033" in viewModel.state.value.shownTickets.map { it.key })
+        viewModel.expandOrEnter()
+        assertTrue("WORK-033" in viewModel.state.value.shownTickets.map { it.key })
+        assertEquals("WORK-032", cursor())
+
+        viewModel.select("WORK-031") // no children and no parent: nothing to do
+        viewModel.expandOrEnter()
+        viewModel.collapseOrLeave()
+        assertEquals("WORK-031", cursor())
+    }
+
+    @Test
+    fun `the cursor goes with its row when a collapse or filter hides it`() {
+        val viewModel = viewModel()
+        viewModel.select("WORK-033")
+
+        viewModel.toggleTicket("WORK-032")
+
+        assertNull(viewModel.state.value.cursor)
+        assertNull(viewModel.state.value.cursorTicket)
     }
 
     // --- changing status ---
@@ -501,10 +588,25 @@ class AllViewModelTest {
         val viewModel = AllViewModel(api, settings, archived = true)
 
         assertTrue(viewModel.state.value.archived)
-        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), viewModel.state.value.shownTickets.map { it.key })
+        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), viewModel.state.value.loadedKeys())
 
         viewModel.showOnly(TicketStatus.TODO)
-        assertEquals(listOf("WORK-032"), viewModel.state.value.shownTickets.map { it.key })
+        assertEquals(listOf("WORK-032"), viewModel.state.value.loadedKeys())
+    }
+
+    @Test
+    fun `the Archived view starts with everything collapsed, categories included`() {
+        api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
+        val viewModel = AllViewModel(api, settings, archived = true)
+        assertTrue(viewModel.state.value.shownTickets.isEmpty())
+
+        viewModel.toggleCategory("Work")
+        assertEquals(listOf("WORK-032"), viewModel.state.value.shownTickets.map { it.key }) // its subtask stays folded
+        viewModel.toggleTicket("WORK-032")
+        assertEquals(listOf("WORK-032", "WORK-033"), viewModel.state.value.shownTickets.map { it.key })
+
+        viewModel.refresh() // what was opened stays open
+        assertEquals(listOf("WORK-032", "WORK-033"), viewModel.state.value.shownTickets.map { it.key })
     }
 
     @Test
@@ -513,10 +615,10 @@ class AllViewModelTest {
         val viewModel = AllViewModel(api, settings, archived = true)
 
         viewModel.restore(listOf("WORK-032"))
-        assertEquals(listOf("HOME-003"), viewModel.state.value.shownTickets.map { it.key })
+        assertEquals(listOf("HOME-003"), viewModel.state.value.loadedKeys())
 
         viewModel.delete(listOf("HOME-003"))
-        assertTrue(viewModel.state.value.shownTickets.isEmpty())
+        assertTrue(viewModel.state.value.loadedKeys().isEmpty())
         assertTrue(api.tickets.none { it.key == "HOME-003" })
         assertEquals(listOf("unarchive WORK-032", "delete HOME-003"), api.calls)
     }
@@ -535,6 +637,9 @@ class AllViewModelTest {
     }
 
     // --- helpers ---
+
+    /** Every row the filter lets through, collapsed or not. */
+    private fun AllState.loadedKeys() = sections.flatMap { section -> section.tickets.map { it.key } }
 
     private fun AllState.ticket(key: String) = sections.flatMap { it.tickets }.single { it.key == key }
 

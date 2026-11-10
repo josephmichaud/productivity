@@ -74,6 +74,41 @@ fun backlogOnlyParents(tickets: List<TicketResponse>): Set<String> =
         .filterValues { children -> children.all { it.status == TicketStatus.BACKLOG } }
         .keys
 
+/**
+ * Ready-made status filters, shown under All in the sidebar. Active is the work at hand: To-Do and
+ * In Progress together.
+ */
+enum class StatusView(val label: String, val shown: Set<TicketStatus>) {
+    BACKLOG("Backlog", setOf(TicketStatus.BACKLOG)),
+    ACTIVE("Active", setOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS)),
+    DONE("Done", setOf(TicketStatus.DONE)),
+    ;
+
+    val hidden: Set<TicketStatus> get() = TicketStatus.entries.toSet() - shown
+}
+
+/**
+ * What's collapsed: a default worked out on each load, which a click on the arrow overrides either
+ * way. The overrides last while the app is open.
+ */
+private class Collapsing {
+    var byDefault: Set<String> = emptySet()
+    private var collapsedByUser: Set<String> = emptySet()
+    private var expandedByUser: Set<String> = emptySet()
+
+    val collapsed: Set<String> get() = byDefault - expandedByUser + collapsedByUser
+
+    fun toggle(key: String) {
+        if (key in collapsed) {
+            collapsedByUser -= key
+            expandedByUser += key
+        } else {
+            expandedByUser -= key
+            collapsedByUser += key
+        }
+    }
+}
+
 /** Saved as status names, e.g. "DONE,BACKLOG"; anything unknown is skipped. */
 fun encodeStatuses(statuses: Set<TicketStatus>): String = statuses.joinToString(",") { it.name }
 
@@ -134,6 +169,7 @@ data class AllState(
     val collapsedCategories: Set<String> = emptySet(), // category names
     val collapsedTickets: Set<String> = emptySet(),    // keys of parents whose children are hidden
     val selected: Set<String> = emptySet(),        // keys of the selected rows, all of them shown
+    val cursor: String? = null,                    // the row the arrow keys move from: the last one clicked or moved to
     val updating: Set<String> = emptySet(),        // keys of tickets with a status change in flight
     val loading: Boolean = false,
     val error: String? = null,
@@ -151,7 +187,16 @@ data class AllState(
         if (section.categoryName in collapsedCategories) emptyList() else visibleRows(section.rows, collapsedTickets)
 
     /** Every shown ticket, top to bottom, leaving out collapsed ones. */
-    val shownTickets: List<TicketResponse> get() = sections.flatMap { section -> visibleRows(section).map { it.ticket } }
+    val shownTickets: List<TicketResponse> get() = allVisibleRows.map { it.ticket }
+
+    /** The sidebar view the filter matches, if any; otherwise the filter is All or a mix of its own. */
+    val view: StatusView? get() = StatusView.entries.firstOrNull { it.hidden == hiddenStatuses }
+
+    /** Every shown row, top to bottom, across categories. */
+    val allVisibleRows: List<VisibleRow> get() = sections.flatMap { visibleRows(it) }
+
+    /** The ticket at the cursor, e.g. for Enter to open. */
+    val cursorTicket: TicketResponse? get() = cursor?.let { key -> shownTickets.firstOrNull { it.key == key } }
 }
 
 /**
@@ -184,12 +229,10 @@ class AllViewModel(
     // Where a Shift-click range starts: the last row clicked without Shift
     private var anchor: String? = null
 
-    // Parents collapse by default when their children are all in Backlog; a click on the arrow
-    // overrides that either way, and the override lasts while the app is open
-    private var collapsedByDefault: Set<String> = emptySet()
-    private var collapsedByUser: Set<String> = emptySet()
-    private var expandedByUser: Set<String> = emptySet()
-    private val collapsedTickets get() = collapsedByDefault - expandedByUser + collapsedByUser
+    // In All, parents start collapsed when their children are all in Backlog. Archived is for looking
+    // things up, so everything there starts collapsed, categories included.
+    private val ticketCollapsing = Collapsing()   // by ticket key
+    private val categoryCollapsing = Collapsing() // by category name
 
     init {
         refresh()
@@ -206,9 +249,10 @@ class AllViewModel(
                 }
                 this@AllViewModel.tickets = tickets
                 categoryNames = categories.associate { it.key to it.name }
-                collapsedByDefault = backlogOnlyParents(tickets)
+                ticketCollapsing.byDefault = if (archived) tickets.mapNotNull { it.parentKey }.toSet() else backlogOnlyParents(tickets)
+                categoryCollapsing.byDefault = if (archived) tickets.map { categoryNames[it.category] ?: it.category }.toSet() else emptySet()
                 _state.update {
-                    it.copy(collapsedTickets = collapsedTickets)
+                    it.copy(collapsedTickets = ticketCollapsing.collapsed, collapsedCategories = categoryCollapsing.collapsed)
                         .withSections(sections(it.sort, it.hiddenStatuses))
                         .copy(totalCount = tickets.size, progress = childProgress(tickets), loading = false)
                 }
@@ -280,13 +324,13 @@ class AllViewModel(
     /** A plain click: just this row. */
     fun select(key: String) {
         anchor = key
-        _state.update { it.copy(selected = setOf(key)) }
+        _state.update { it.copy(selected = setOf(key), cursor = key) }
     }
 
     /** Ctrl+click: adds or removes this row. */
     fun toggleSelected(key: String) {
         anchor = key
-        _state.update { it.copy(selected = if (key in it.selected) it.selected - key else it.selected + key) }
+        _state.update { it.copy(selected = if (key in it.selected) it.selected - key else it.selected + key, cursor = key) }
     }
 
     /** Shift+click: every shown row from the last plain or Ctrl click to this one. */
@@ -295,8 +339,50 @@ class AllViewModel(
         val from = order.indexOf(anchor ?: key).takeIf { it >= 0 } ?: order.indexOf(key)
         val to = order.indexOf(key)
         if (to < 0) return
-        _state.update { it.copy(selected = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet()) }
+        _state.update { it.copy(selected = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet(), cursor = key) }
     }
+
+    // --- the arrow keys, like a tree in File Explorer ---
+
+    /**
+     * Up/Down: moves the cursor [by] rows and selects just that row, or with [extend] (Shift) grows
+     * the selection from where it started. With no cursor yet, Down starts at the top and Up at the bottom.
+     */
+    fun moveCursor(by: Int, extend: Boolean = false) {
+        val rows = _state.value.allVisibleRows
+        if (rows.isEmpty()) return
+        val current = rows.indexOfFirst { it.ticket.key == _state.value.cursor }
+        val target = if (current < 0) (if (by > 0) 0 else rows.lastIndex) else (current + by).coerceIn(0, rows.lastIndex)
+        moveCursorTo(rows[target].ticket.key, extend)
+    }
+
+    /** Home/End: the first or last shown row. */
+    fun moveCursorToEnd(last: Boolean, extend: Boolean = false) {
+        val rows = _state.value.allVisibleRows
+        if (rows.isEmpty()) return
+        moveCursorTo((if (last) rows.last() else rows.first()).ticket.key, extend)
+    }
+
+    /** Right: expands a collapsed parent, or steps into an open one's first child. */
+    fun expandOrEnter() {
+        val row = cursorRow() ?: return
+        when {
+            row.collapsed -> toggleTicket(row.ticket.key)
+            row.hasChildren -> moveCursor(1)
+        }
+    }
+
+    /** Left: collapses an open parent, or steps out to the row's parent. */
+    fun collapseOrLeave() {
+        val row = cursorRow() ?: return
+        if (row.hasChildren && !row.collapsed) return toggleTicket(row.ticket.key)
+        val parent = row.ticket.parentKey?.takeIf { key -> _state.value.shownTickets.any { it.key == key } } ?: return
+        moveCursorTo(parent, extend = false)
+    }
+
+    private fun moveCursorTo(key: String, extend: Boolean) = if (extend) selectRange(key) else select(key)
+
+    private fun cursorRow(): VisibleRow? = _state.value.let { state -> state.allVisibleRows.firstOrNull { it.ticket.key == state.cursor } }
 
     /** A right-click on a row outside the selection selects just that row, like File Explorer. */
     fun selectForMenu(key: String) {
@@ -305,26 +391,20 @@ class AllViewModel(
 
     // --- collapsing ---
 
-    fun toggleCategory(name: String) = _state.update {
-        val collapsed = if (name in it.collapsedCategories) it.collapsedCategories - name else it.collapsedCategories + name
-        it.copy(collapsedCategories = collapsed).withVisibleSelection()
+    fun toggleCategory(name: String) {
+        categoryCollapsing.toggle(name)
+        _state.update { it.copy(collapsedCategories = categoryCollapsing.collapsed).withVisibleSelection() }
     }
 
     /** Collapses or expands the rows under a ticket. */
     fun toggleTicket(key: String) {
-        if (key in collapsedTickets) {
-            collapsedByUser -= key
-            expandedByUser += key
-        } else {
-            expandedByUser -= key
-            collapsedByUser += key
-        }
-        _state.update { it.copy(collapsedTickets = collapsedTickets).withVisibleSelection() }
+        ticketCollapsing.toggle(key)
+        _state.update { it.copy(collapsedTickets = ticketCollapsing.collapsed).withVisibleSelection() }
     }
 
     fun clearSelection() {
         anchor = null
-        _state.update { it.copy(selected = emptySet()) }
+        _state.update { it.copy(selected = emptySet(), cursor = null) }
     }
 
     /** Clicking a column's heading sorts by it ascending, then descending, then back to key order. */
@@ -349,6 +429,9 @@ class AllViewModel(
 
     /** Shows just this status's tickets. */
     fun showOnly(status: TicketStatus) = setHiddenStatuses(TicketStatus.entries.toSet() - status)
+
+    /** Switches the filter to one of the sidebar's views. */
+    fun showView(view: StatusView) = setHiddenStatuses(view.hidden)
 
     fun showAllStatuses() = setHiddenStatuses(emptySet())
 
@@ -380,7 +463,10 @@ class AllViewModel(
     private fun AllState.withSections(sections: List<TicketGroup>): AllState = copy(sections = sections).withVisibleSelection()
 
     /** Rows hidden by a filter or a collapse can't stay selected, or a right-click would act on them unseen. */
-    private fun AllState.withVisibleSelection(): AllState = copy(selected = selected intersect shownTickets.map { it.key }.toSet())
+    private fun AllState.withVisibleSelection(): AllState {
+        val shown = shownTickets.map { it.key }.toSet()
+        return copy(selected = selected intersect shown, cursor = cursor?.takeIf { it in shown })
+    }
 
     private fun sections(sort: TableSort?, hiddenStatuses: Set<TicketStatus>): List<TicketGroup> {
         val shown = if (hiddenStatuses.isEmpty()) tickets else filterKeepingParents(tickets) { it.status !in hiddenStatuses }

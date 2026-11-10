@@ -48,7 +48,7 @@ class QuickAddViewModelTest {
     }
 
     @Test
-    fun `adding sends every field, then clears the per-ticket ones and keeps the rest`() {
+    fun `adding sends every field, then the form is done`() {
         val viewModel = QuickAddViewModel(api)
         viewModel.onTextChange("  Write report ")
         viewModel.onDescriptionChange(" For the team ")
@@ -63,26 +63,8 @@ class QuickAddViewModelTest {
             CreateTicketRequest("Write report", "WORK", TicketType.BUG, TicketStatus.TODO, "For the team", 90),
             api.lastRequest,
         )
-        val state = viewModel.state.value
-        assertEquals("", state.text)
-        assertEquals("", state.description)
-        assertEquals("", state.estimateText)
-        assertEquals("WORK", state.categoryKey)
-        assertEquals(TicketType.BUG, state.type)
-        assertEquals(TicketStatus.TODO, state.status)
-        assertFalse(state.saving)
-    }
-
-    @Test
-    fun `tickets added are listed newest first`() {
-        val viewModel = QuickAddViewModel(api)
-
-        viewModel.onTextChange("Write report")
-        viewModel.submit()
-        viewModel.onTextChange("Prepare slides")
-        viewModel.submit()
-
-        assertEquals(listOf("Prepare slides", "Write report"), viewModel.state.value.added.map { it.name })
+        assertTrue(viewModel.state.value.saved)
+        assertFalse(viewModel.state.value.saving)
     }
 
     @Test
@@ -129,27 +111,24 @@ class QuickAddViewModelTest {
         assertEquals("Can't reach the server", state.error)
         assertEquals("Write report", state.text)
         assertEquals("For the team", state.description)
-        assertTrue(state.added.isEmpty())
+        assertFalse(state.saved)
         assertFalse(state.saving)
     }
 
     @Test
-    fun `a name typed while the last add is saving is kept, and can't be sent until it finishes`() {
+    fun `pressing Add again while saving doesn't send it twice`() {
         val viewModel = QuickAddViewModel(api)
         val gate = CompletableDeferred<Unit>()
         api.createGate = gate
         viewModel.onTextChange("Write report")
         viewModel.submit()
 
-        viewModel.onTextChange("Prepare slides")
         viewModel.submit()
-        assertEquals("Write report", api.lastRequest?.name)
+        assertEquals(1, api.createCount)
+        assertFalse(viewModel.state.value.saved)
 
         gate.complete(Unit)
-
-        val state = viewModel.state.value
-        assertEquals("Prepare slides", state.text)
-        assertEquals(listOf("Write report"), state.added.map { it.name })
+        assertTrue(viewModel.state.value.saved)
     }
 
     @Test
@@ -261,6 +240,7 @@ class QuickAddViewModelTest {
         var lastRequest: CreateTicketRequest? = null
         var failNextCreate: Exception? = null
         var createGate: CompletableDeferred<Unit>? = null
+        var createCount = 0
         var lastUpdate: Pair<String, JsonObject>? = null
         var failNextUpdate: Exception? = null
         private var nextNumber = 1
@@ -268,6 +248,7 @@ class QuickAddViewModelTest {
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse {
             failNextCreate?.let { failNextCreate = null; throw it }
             lastRequest = request
+            createCount++
             createGate?.await()
             return TicketResponse(
                 key = "${request.category}-${nextNumber++}",

@@ -5,6 +5,7 @@ import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -44,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +54,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -130,7 +141,11 @@ private fun TicketTable(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(if (state.archived) "Archived" else "All tickets", style = MaterialTheme.typography.titleMedium)
+            val title = when {
+                state.archived -> "Archived"
+                else -> state.view?.label ?: "All tickets" // named after the sidebar view the filter matches
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium)
             if (!state.loading || state.sections.isNotEmpty()) {
                 // "42 of 118" when filters hide some
                 val count = if (state.ticketCount == state.totalCount) "${state.totalCount}" else "${state.ticketCount} of ${state.totalCount}"
@@ -149,7 +164,29 @@ private fun TicketTable(
         HorizontalDivider()
 
         val listState = rememberLazyListState()
-        Box(Modifier.fillMaxWidth().weight(1f)) {
+        val tableFocus = remember { FocusRequester() }
+        // The arrow keys work as soon as the screen opens
+        LaunchedEffect(Unit) { tableFocus.requestFocus() }
+        // Keep the cursor's row in view as the arrow keys move it
+        LaunchedEffect(state.cursor) {
+            val index = state.cursor?.let { itemIndex(state, it) } ?: return@LaunchedEffect
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: return@LaunchedEffect
+            val last = visible.last().index
+            if (index <= first) listState.scrollToItem(index)
+            else if (index >= last) listState.scrollToItem((index - visible.size + 2).coerceAtLeast(0))
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .focusRequester(tableFocus)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    // Archived tickets aren't edited, so Enter does nothing there
+                    onTableKey(event, state, viewModel, onOpen = if (state.archived) null else onEdit)
+                }
+        ) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 if (state.sections.isEmpty() && !state.loading && state.error == null) {
                     val hint = when {
@@ -189,6 +226,7 @@ private fun TicketTable(
                                 selected = ticket.key in state.selected,
                                 updating = ticket.key in state.updating,
                                 onPress = { event ->
+                                    tableFocus.requestFocus() // so the arrow keys carry on from here
                                     // Archived tickets aren't edited, only restored or deleted
                                     onRowPress(event, ticket.key, viewModel, onOpen = { if (!state.archived) onEdit(ticket) })
                                 },
@@ -383,6 +421,44 @@ private fun CategoryRow(name: String, count: Int, collapsed: Boolean, onToggle: 
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
+}
+
+/**
+ * The keyboard, like a tree in File Explorer: Up/Down move (Shift to extend the selection),
+ * Right/Left expand and collapse or step into children and out to the parent, Home/End jump to the
+ * ends, Enter opens the ticket and Esc clears the selection.
+ */
+private fun onTableKey(event: KeyEvent, state: AllState, viewModel: AllViewModel, onOpen: ((TicketResponse) -> Unit)?): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val shift = event.isShiftPressed
+    when (event.key) {
+        Key.DirectionDown -> viewModel.moveCursor(1, extend = shift)
+        Key.DirectionUp -> viewModel.moveCursor(-1, extend = shift)
+        Key.DirectionRight -> viewModel.expandOrEnter()
+        Key.DirectionLeft -> viewModel.collapseOrLeave()
+        Key.MoveHome -> viewModel.moveCursorToEnd(last = false, extend = shift)
+        Key.MoveEnd -> viewModel.moveCursorToEnd(last = true, extend = shift)
+        Key.Enter, Key.NumPadEnter -> {
+            val ticket = state.cursorTicket ?: return false
+            onOpen?.invoke(ticket) ?: return false
+        }
+        Key.Escape -> viewModel.clearSelection()
+        else -> return false
+    }
+    return true
+}
+
+/** Where a ticket's row is in the table's list, counting the category headings above it. */
+private fun itemIndex(state: AllState, key: String): Int? {
+    var index = 0
+    for (section in state.sections) {
+        index++ // the category heading
+        val rows = state.visibleRows(section)
+        val at = rows.indexOfFirst { it.ticket.key == key }
+        if (at >= 0) return index + at
+        index += rows.size
+    }
+    return null
 }
 
 /** Selects rows like File Explorer: click, Ctrl+click to add or remove, Shift+click for a range, double-click to open. */
