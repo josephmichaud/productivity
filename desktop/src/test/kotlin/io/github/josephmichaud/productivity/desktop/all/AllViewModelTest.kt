@@ -10,6 +10,7 @@ import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
 import io.github.josephmichaud.productivity.desktop.settings.Settings
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
+import io.github.josephmichaud.productivity.shared.Nested
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import kotlinx.coroutines.Dispatchers
@@ -45,9 +46,12 @@ class AllViewModelTest {
 
     private val settings = InMemorySettings()
 
-    /** Most tests show Done tickets too, so they can check every status. */
-    private fun viewModel(api: FakeApi = this.api, showDone: Boolean = true) =
-        AllViewModel(api, settings).apply { setShowDone(showDone) }
+    /** Most tests show every status, so they can check them all; [hideDone] gives All's usual filter. */
+    private fun viewModel(api: FakeApi = this.api, hideDone: Boolean = false) =
+        AllViewModel(api, settings).apply {
+            showAllStatuses()
+            if (hideDone) toggleStatusShown(TicketStatus.DONE)
+        }
 
     @BeforeTest
     fun useTestMainDispatcher() = Dispatchers.setMain(UnconfinedTestDispatcher()) // runs viewModelScope work right away
@@ -105,7 +109,7 @@ class AllViewModelTest {
     fun `Done tickets are hidden at first, and the count says how many are shown`() {
         val state = AllViewModel(api, InMemorySettings()).state.value
 
-        assertFalse(state.showDone)
+        assertEquals(setOf(TicketStatus.DONE), state.hiddenStatuses)
         assertEquals(
             listOf("Home" to listOf("HOME-002" to 0), "Work" to listOf("WORK-031" to 0, "WORK-032" to 0)),
             state.sections.keysAndDepths(),
@@ -127,22 +131,61 @@ class AllViewModelTest {
             )
         )
 
-        val state = viewModel(api, showDone = false).state.value
+        val state = viewModel(api, hideDone = true).state.value
 
         assertEquals(listOf("Work" to listOf("WORK-040" to 0, "WORK-041" to 1)), state.sections.keysAndDepths())
     }
 
     @Test
-    fun `ticking Show Done brings them back, and the filters are remembered next time`() {
-        val viewModel = viewModel(showDone = false)
+    fun `unticking a status hides its tickets, Only keeps just one, Show all brings everything back`() {
+        val viewModel = viewModel()
+        fun keys() = viewModel.state.value.shownTickets.map { it.key }
 
-        viewModel.setShowDone(true)
+        viewModel.toggleStatusShown(TicketStatus.DONE)
+        viewModel.toggleStatusShown(TicketStatus.BACKLOG)
+        assertEquals(listOf("WORK-031", "WORK-032"), keys())
+
+        viewModel.showOnly(TicketStatus.DONE)
+        assertEquals(setOf(TicketStatus.BACKLOG, TicketStatus.TODO, TicketStatus.IN_PROGRESS), viewModel.state.value.hiddenStatuses)
+        // WORK-032 stays as the parent of the Done WORK-033
+        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), keys())
+
+        viewModel.toggleStatusShown(TicketStatus.DONE) // nothing ticked: nothing shown
+        assertTrue(keys().isEmpty())
+
+        viewModel.showAllStatuses()
+        assertEquals(5, keys().size)
+    }
+
+    @Test
+    fun `filters are remembered next time, separately for All and Archived`() {
+        val viewModel = viewModel()
+        viewModel.showOnly(TicketStatus.TODO)
         viewModel.toggleFilters()
 
-        assertEquals(5, viewModel.state.value.ticketCount)
         val reopened = AllViewModel(api, settings).state.value
-        assertTrue(reopened.showDone)
+        assertEquals(TicketStatus.entries.toSet() - TicketStatus.TODO, reopened.hiddenStatuses)
         assertFalse(reopened.filtersOpen)
+
+        val archived = AllViewModel(api, settings, archived = true).state.value
+        assertTrue(archived.hiddenStatuses.isEmpty())
+        assertTrue(archived.filtersOpen)
+    }
+
+    @Test
+    fun `All keeps an earlier Show Done choice until a filter is saved`() {
+        val settings = InMemorySettings().apply { putBoolean("all.showDone", true) }
+
+        assertTrue(AllViewModel(api, settings).state.value.hiddenStatuses.isEmpty())
+    }
+
+    @Test
+    fun `saved statuses read back the same, skipping anything unknown`() {
+        val statuses = setOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS)
+
+        assertEquals(statuses, decodeStatuses(encodeStatuses(statuses)))
+        assertEquals(emptySet(), decodeStatuses(encodeStatuses(emptySet())))
+        assertEquals(setOf(TicketStatus.DONE), decodeStatuses("DONE,SOMEDAY"))
     }
 
     // --- sorting ---
@@ -270,20 +313,12 @@ class AllViewModelTest {
         viewModel.select("HOME-002")
         viewModel.toggleSelected("HOME-003") // Done
 
-        viewModel.setShowDone(false)
+        viewModel.toggleStatusShown(TicketStatus.DONE)
 
         assertEquals(setOf("HOME-002"), viewModel.state.value.selected)
     }
 
     // --- changing status ---
-
-    @Test
-    fun `the statuses to move to start with the next ones, then wrap around`() {
-        assertEquals(listOf(TicketStatus.TODO, TicketStatus.IN_PROGRESS, TicketStatus.DONE), nextStatuses(TicketStatus.BACKLOG))
-        assertEquals(listOf(TicketStatus.IN_PROGRESS, TicketStatus.DONE, TicketStatus.BACKLOG), nextStatuses(TicketStatus.TODO))
-        assertEquals(listOf(TicketStatus.DONE, TicketStatus.BACKLOG, TicketStatus.TODO), nextStatuses(TicketStatus.IN_PROGRESS))
-        assertEquals(listOf(TicketStatus.BACKLOG, TicketStatus.TODO, TicketStatus.IN_PROGRESS), nextStatuses(TicketStatus.DONE))
-    }
 
     @Test
     fun `changing a status sends it and reloads the table`() {
@@ -319,6 +354,118 @@ class AllViewModelTest {
         assertTrue(state.updating.isEmpty())
     }
 
+    // --- progress ---
+
+    @Test
+    fun `each parent counts its own Done children, whatever the filter hides`() {
+        val viewModel = viewModel(
+            FakeApi(
+                listOf(
+                    ticket("WORK-031", "Launch", TicketStatus.IN_PROGRESS),
+                    ticket("WORK-032", "Invites", TicketStatus.DONE, parent = "WORK-031"),
+                    ticket("WORK-033", "Venue", TicketStatus.TODO, parent = "WORK-031"),
+                    ticket("WORK-034", "Guest list", TicketStatus.DONE, parent = "WORK-033"),
+                )
+            ),
+            hideDone = true,
+        )
+
+        val progress = viewModel.state.value.progress
+        assertEquals(ChildProgress(done = 1, total = 2), progress["WORK-031"]) // grandchildren aren't counted
+        assertEquals(ChildProgress(done = 1, total = 1), progress["WORK-033"])
+        assertNull(progress["WORK-032"]) // no children, no badge
+    }
+
+    // --- collapsing ---
+
+    @Test
+    fun `collapsing a parent hides everything under it, and only parents can collapse`() {
+        val rows = listOf(
+            Nested(ticket("WORK-031", "Launch", TicketStatus.TODO), 0),
+            Nested(ticket("WORK-032", "Invites", TicketStatus.TODO, parent = "WORK-031"), 1),
+            Nested(ticket("WORK-033", "Guest list", TicketStatus.TODO, parent = "WORK-032"), 2),
+            Nested(ticket("WORK-034", "Venue", TicketStatus.TODO, parent = "WORK-031"), 1),
+            Nested(ticket("WORK-035", "Report", TicketStatus.TODO), 0),
+        )
+
+        assertEquals(
+            listOf(true, true, false, false, false),
+            visibleRows(rows, collapsed = emptySet()).map { it.hasChildren },
+        )
+        assertEquals(
+            listOf("WORK-031", "WORK-032", "WORK-034", "WORK-035"),
+            visibleRows(rows, collapsed = setOf("WORK-032")).map { it.ticket.key },
+        )
+        assertEquals(listOf("WORK-031", "WORK-035"), visibleRows(rows, collapsed = setOf("WORK-031", "WORK-032")).map { it.ticket.key })
+        // A ticket with nothing under it shows as not collapsed, whatever the set says
+        assertFalse(visibleRows(rows, collapsed = setOf("WORK-035")).last().collapsed)
+    }
+
+    @Test
+    fun `collapsing hides rows from the selection, and expanding brings them back unselected`() {
+        val viewModel = viewModel()
+        viewModel.select("WORK-033") // under WORK-032
+        viewModel.toggleSelected("WORK-031")
+
+        viewModel.toggleTicket("WORK-032")
+        assertEquals(listOf("WORK-031", "WORK-032"), viewModel.state.value.shownTickets.filter { it.category == "WORK" }.map { it.key })
+        assertEquals(setOf("WORK-031"), viewModel.state.value.selected)
+
+        viewModel.toggleTicket("WORK-032")
+        assertEquals(listOf("WORK-031", "WORK-032", "WORK-033"), viewModel.state.value.shownTickets.filter { it.category == "WORK" }.map { it.key })
+        assertEquals(setOf("WORK-031"), viewModel.state.value.selected)
+    }
+
+    @Test
+    fun `collapsing a category hides all its rows, which a Shift+click range then skips`() {
+        val viewModel = viewModel()
+
+        viewModel.toggleCategory("Home")
+        assertEquals(listOf("WORK-031", "WORK-032", "WORK-033"), viewModel.state.value.shownTickets.map { it.key })
+        assertTrue(viewModel.state.value.visibleRows(viewModel.state.value.sections.first()).isEmpty())
+
+        viewModel.toggleCategory("Home")
+        assertEquals(5, viewModel.state.value.shownTickets.size)
+    }
+
+    @Test
+    fun `collapsed rows stay collapsed when the table reloads or is sorted`() {
+        val viewModel = viewModel()
+        viewModel.toggleTicket("WORK-032")
+
+        viewModel.refresh()
+        viewModel.sortBy(SortColumn.NAME)
+
+        assertFalse("WORK-033" in viewModel.state.value.shownTickets.map { it.key })
+    }
+
+    @Test
+    fun `parents whose children are all in Backlog start collapsed, until expanded`() {
+        val viewModel = viewModel(
+            FakeApi(
+                listOf(
+                    ticket("WORK-031", "Launch", TicketStatus.TODO),
+                    ticket("WORK-032", "Invites", TicketStatus.BACKLOG, parent = "WORK-031"),
+                    ticket("WORK-033", "Venue", TicketStatus.BACKLOG, parent = "WORK-031"),
+                    ticket("WORK-034", "Report", TicketStatus.TODO),
+                    ticket("WORK-035", "Outline", TicketStatus.BACKLOG, parent = "WORK-034"),
+                    ticket("WORK-036", "Draft", TicketStatus.IN_PROGRESS, parent = "WORK-034"),
+                )
+            )
+        )
+        fun keys() = viewModel.state.value.shownTickets.map { it.key }
+
+        // WORK-034 has a child in progress, so it stays open
+        assertEquals(listOf("WORK-031", "WORK-034", "WORK-035", "WORK-036"), keys())
+
+        viewModel.toggleTicket("WORK-031")
+        viewModel.refresh()
+        assertEquals(listOf("WORK-031", "WORK-032", "WORK-033", "WORK-034", "WORK-035", "WORK-036"), keys())
+
+        viewModel.toggleTicket("WORK-031")
+        assertEquals(listOf("WORK-031", "WORK-034", "WORK-035", "WORK-036"), keys())
+    }
+
     // --- archiving ---
 
     @Test
@@ -349,14 +496,15 @@ class AllViewModelTest {
     }
 
     @Test
-    fun `the Archived view lists only archived tickets, Done included, with no filters`() {
+    fun `the Archived view lists only archived tickets, every status at first, and can be filtered`() {
         api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
+        val viewModel = AllViewModel(api, settings, archived = true)
 
-        val state = AllViewModel(api, settings, archived = true).state.value
+        assertTrue(viewModel.state.value.archived)
+        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), viewModel.state.value.shownTickets.map { it.key })
 
-        assertTrue(state.archived)
-        assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), state.shownTickets.map { it.key })
-        assertFalse(state.filtersOpen)
+        viewModel.showOnly(TicketStatus.TODO)
+        assertEquals(listOf("WORK-032"), viewModel.state.value.shownTickets.map { it.key })
     }
 
     @Test
@@ -405,9 +553,13 @@ class AllViewModelTest {
         )
 
     private class InMemorySettings : Settings {
-        private val values = mutableMapOf<String, Boolean>()
-        override fun getBoolean(key: String, default: Boolean) = values[key] ?: default
+        private val values = mutableMapOf<String, Any>()
+        override fun getBoolean(key: String, default: Boolean) = values[key] as Boolean? ?: default
         override fun putBoolean(key: String, value: Boolean) {
+            values[key] = value
+        }
+        override fun getString(key: String) = values[key] as String?
+        override fun putString(key: String, value: String) {
             values[key] = value
         }
     }

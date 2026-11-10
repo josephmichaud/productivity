@@ -69,13 +69,14 @@ data class QuickAddState(
 )
 
 /**
- * Adds tickets one after another, either anywhere or all under one [parent]. Given [editing]
- * instead, the same form changes that ticket and is done after one save.
+ * Adds tickets one after another, either anywhere (starting in [categoryKey], if given) or all under
+ * one [parent]. Given [editing] instead, the same form changes that ticket and is done after one save.
  */
 class QuickAddViewModel(
     private val api: BufferApi = ApiClient.api,
     parent: TicketResponse? = null,
     editing: TicketResponse? = null,
+    categoryKey: String? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -91,6 +92,7 @@ class QuickAddViewModel(
                 editing = editing,
             )
             parent != null -> QuickAddState(parent = parent, categoryKey = parent.category, type = childType(parent.type))
+            categoryKey != null -> QuickAddState(categoryKey = categoryKey)
             else -> QuickAddState()
         }
     )

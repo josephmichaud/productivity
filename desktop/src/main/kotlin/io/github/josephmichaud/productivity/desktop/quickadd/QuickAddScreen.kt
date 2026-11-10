@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -65,82 +67,90 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
     // Adding starts with typing
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = state.text,
-            onValueChange = viewModel::onTextChange,
-            label = { Text(if (editing) "Name" else "New ticket") },
-            singleLine = true,
-            trailingIcon = {
-                if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            },
-            supportingText = state.error?.let { error -> { Text(error, color = MaterialTheme.colorScheme.error) } },
-            modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
-                val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
-                if (enter && event.type == KeyEventType.KeyDown) viewModel.submit()
-                enter
-            },
-        )
-
-        // A child has to be in its parent's category, so the parent takes the category's place
-        state.parent?.let { parent ->
-            Text(
-                "Under ${parent.key} · ${parent.name}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Moving a ticket to another category is its own change (BUFFER-049), so editing leaves it out
-            if (state.parent == null && !editing) {
-                OptionDropdown(
-                    label = "Category",
-                    options = state.categories.map { it.key },
-                    selected = state.categoryKey,
-                    optionLabel = { key -> state.categories.firstOrNull { it.key == key }?.name ?: key },
-                    onSelect = viewModel::onCategoryChange,
-                )
-            }
-            OptionDropdown(
-                label = "Type",
-                options = TicketType.entries,
-                selected = state.type,
-                optionLabel = ::typeLabel,
-                onSelect = viewModel::onTypeChange,
-            )
-            if (editing) {
-                OptionDropdown(
-                    label = "Status",
-                    options = TicketStatus.entries,
-                    selected = state.status,
-                    optionLabel = ::statusLabel,
-                    onSelect = viewModel::onStatusChange,
-                )
-            } else {
-                StatusSelector(selected = state.status, onSelect = viewModel::onStatusChange)
-            }
-        }
-
-        TextButton(onClick = viewModel::toggleDetails) {
-            Text(if (state.showDetails) "Hide details" else "More details")
-        }
-        if (state.showDetails) {
+    // The fields scroll when they don't fit, so the Add/Save button below them always stays in view.
+    // When adding, the list of added tickets shares the leftover height with them.
+    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             OutlinedTextField(
-                value = state.description,
-                onValueChange = viewModel::onDescriptionChange,
-                label = { Text("Description") },
-                minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = state.estimateText,
-                onValueChange = viewModel::onEstimateChange,
-                label = { Text("Estimate (minutes)") },
+                value = state.text,
+                onValueChange = viewModel::onTextChange,
+                label = { Text(if (editing) "Name" else "New ticket") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (state.saving) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                },
+                supportingText = state.error?.let { error -> { Text(error, color = MaterialTheme.colorScheme.error) } },
+                modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { event ->
+                    val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                    if (enter && event.type == KeyEventType.KeyDown) viewModel.submit()
+                    enter
+                },
             )
+
+            // A child has to be in its parent's category, so the parent takes the category's place
+            state.parent?.let { parent ->
+                Text(
+                    "Under ${parent.key} · ${parent.name}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Moving a ticket to another category is its own change (BUFFER-049), so editing leaves it out
+                if (state.parent == null && !editing) {
+                    OptionDropdown(
+                        label = "Category",
+                        options = state.categories.map { it.key },
+                        selected = state.categoryKey,
+                        optionLabel = { key -> state.categories.firstOrNull { it.key == key }?.name ?: key },
+                        onSelect = viewModel::onCategoryChange,
+                    )
+                }
+                OptionDropdown(
+                    label = "Type",
+                    options = TicketType.entries,
+                    selected = state.type,
+                    optionLabel = ::typeLabel,
+                    onSelect = viewModel::onTypeChange,
+                )
+                if (editing) {
+                    OptionDropdown(
+                        label = "Status",
+                        options = TicketStatus.entries,
+                        selected = state.status,
+                        optionLabel = ::statusLabel,
+                        onSelect = viewModel::onStatusChange,
+                    )
+                } else {
+                    StatusSelector(selected = state.status, onSelect = viewModel::onStatusChange)
+                }
+            }
+
+            TextButton(onClick = viewModel::toggleDetails) {
+                Text(if (state.showDetails) "Hide details" else "More details")
+            }
+            if (state.showDetails) {
+                OutlinedTextField(
+                    value = state.description,
+                    onValueChange = viewModel::onDescriptionChange,
+                    label = { Text("Description") },
+                    minLines = 2,
+                    maxLines = 10, // longer ones scroll inside the field
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = state.estimateText,
+                    onValueChange = viewModel::onEstimateChange,
+                    label = { Text("Estimate (minutes)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         Button(

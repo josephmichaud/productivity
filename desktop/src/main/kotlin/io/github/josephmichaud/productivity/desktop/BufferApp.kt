@@ -57,8 +57,12 @@ private enum class AppScreen(val label: String, val icon: ImageVector) {
     CATEGORIES("Categories", FolderIcon),
 }
 
-/** The ticket pop-up is open: adding anywhere, adding under [parent], or changing [editing]. */
-private data class TicketForm(val parent: TicketResponse? = null, val editing: TicketResponse? = null)
+/** The ticket pop-up is open: adding anywhere or in [categoryKey], adding under [parent], or changing [editing]. */
+private data class TicketForm(
+    val parent: TicketResponse? = null,
+    val editing: TicketResponse? = null,
+    val categoryKey: String? = null,
+)
 
 private const val SIDEBAR_EXPANDED = "sidebar.expanded" // settings key
 
@@ -104,6 +108,7 @@ fun BufferApp() {
                     allViewModel,
                     onEdit = { form = TicketForm(editing = it) },
                     onAddChild = { form = TicketForm(parent = it) },
+                    onAddInCategory = { form = TicketForm(categoryKey = it) },
                 )
                 AppScreen.TODAY -> DayScreen(dayViewModel)
                 AppScreen.ARCHIVED -> AllScreen(archivedViewModel)
@@ -116,6 +121,7 @@ fun BufferApp() {
         QuickAddDialog(
             parent = it.parent,
             editing = it.editing,
+            categoryKey = it.categoryKey,
             onClose = {
                 form = null
                 // So new and changed tickets show up

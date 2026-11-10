@@ -5,7 +5,7 @@ import io.github.josephmichaud.productivity.shared.Nested
 import io.github.josephmichaud.productivity.shared.nestUnderParents
 
 /** One category's tickets, for a section of a list, each under its parent when that's listed too. */
-data class TicketGroup(val categoryName: String, val rows: List<Nested<TicketResponse>>) {
+data class TicketGroup(val categoryKey: String, val categoryName: String, val rows: List<Nested<TicketResponse>>) {
     val tickets: List<TicketResponse> get() = rows.map { it.item }
 }
 
@@ -14,6 +14,6 @@ fun groupByCategory(tickets: List<TicketResponse>, categoryNames: Map<String, St
     tickets
         .groupBy { it.category }
         .map { (category, list) ->
-            TicketGroup(categoryNames[category] ?: category, nestUnderParents(list, TicketResponse::key, TicketResponse::parentKey))
+            TicketGroup(category, categoryNames[category] ?: category, nestUnderParents(list, TicketResponse::key, TicketResponse::parentKey))
         }
         .sortedBy { it.categoryName }

@@ -6,6 +6,10 @@ import java.util.prefs.Preferences
 interface Settings {
     fun getBoolean(key: String, default: Boolean): Boolean
     fun putBoolean(key: String, value: Boolean)
+
+    /** Null when nothing has been saved under [key] yet. */
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
 }
 
 /**
@@ -18,4 +22,8 @@ object LocalSettings : Settings {
     override fun getBoolean(key: String, default: Boolean) = preferences.getBoolean(key, default)
 
     override fun putBoolean(key: String, value: Boolean) = preferences.putBoolean(key, value)
+
+    override fun getString(key: String): String? = preferences.get(key, null)
+
+    override fun putString(key: String, value: String) = preferences.put(key, value)
 }

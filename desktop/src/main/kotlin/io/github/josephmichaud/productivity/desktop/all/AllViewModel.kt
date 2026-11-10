@@ -10,6 +10,7 @@ import io.github.josephmichaud.productivity.desktop.settings.LocalSettings
 import io.github.josephmichaud.productivity.desktop.settings.Settings
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
 import io.github.josephmichaud.productivity.desktop.tickets.groupByCategory
+import io.github.josephmichaud.productivity.shared.Nested
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -20,15 +21,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
-
-/**
- * The statuses a ticket can move to, the ones after [current] first, then wrapping around:
- * In Progress gives Done, Backlog, To-Do.
- */
-fun nextStatuses(current: TicketStatus): List<TicketStatus> {
-    val all = TicketStatus.entries
-    return List(all.size - 1) { all[(current.ordinal + 1 + it) % all.size] }
-}
 
 enum class SortColumn { NAME, KEY, TYPE, STATUS, ESTIMATE }
 
@@ -60,14 +52,42 @@ fun sortTickets(tickets: List<TicketResponse>, sort: TableSort?): List<TicketRes
 /** The number in a key like "WORK-031", compared as a number so 1000 comes after 999. */
 private fun ticketNumber(ticket: TicketResponse): Int = ticket.key.substringAfterLast('-').toIntOrNull() ?: 0
 
+/** How many of a parent's direct children are Done, out of how many it has. */
+data class ChildProgress(val done: Int, val total: Int)
+
 /**
- * Leaves out Done tickets, except a Done parent of a ticket that's still shown, so open subtasks
- * keep their place under it.
+ * Each parent's progress, counted over every ticket loaded, so filters and collapsing don't change
+ * it. Tickets without children aren't in the map.
  */
-fun withoutDone(tickets: List<TicketResponse>): List<TicketResponse> {
+fun childProgress(tickets: List<TicketResponse>): Map<String, ChildProgress> =
+    tickets.filter { it.parentKey != null }
+        .groupBy { it.parentKey!! }
+        .mapValues { (_, children) -> ChildProgress(children.count { it.status == TicketStatus.DONE }, children.size) }
+
+/**
+ * Parents whose children are all still in Backlog. Nothing under them is being worked on, so they
+ * start out collapsed to keep the table short.
+ */
+fun backlogOnlyParents(tickets: List<TicketResponse>): Set<String> =
+    tickets.filter { it.parentKey != null }
+        .groupBy { it.parentKey!! }
+        .filterValues { children -> children.all { it.status == TicketStatus.BACKLOG } }
+        .keys
+
+/** Saved as status names, e.g. "DONE,BACKLOG"; anything unknown is skipped. */
+fun encodeStatuses(statuses: Set<TicketStatus>): String = statuses.joinToString(",") { it.name }
+
+fun decodeStatuses(text: String): Set<TicketStatus> =
+    text.split(",").mapNotNull { name -> TicketStatus.entries.firstOrNull { it.name == name } }.toSet()
+
+/**
+ * Leaves out the tickets [shows] turns down, except a parent of a ticket that's still shown, so
+ * that ticket keeps its place under it.
+ */
+fun filterKeepingParents(tickets: List<TicketResponse>, shows: (TicketResponse) -> Boolean): List<TicketResponse> {
     val byKey = tickets.associateBy { it.key }
     val keep = mutableSetOf<String>()
-    tickets.filter { it.status != TicketStatus.DONE }.forEach { open ->
+    tickets.filter(shows).forEach { open ->
         // The ticket and every listed ancestor; stops at one already kept (or a parent loop)
         var ticket: TicketResponse? = open
         while (ticket != null && keep.add(ticket.key)) ticket = ticket.parentKey?.let(byKey::get)
@@ -82,13 +102,37 @@ fun topmost(keys: Collection<String>, tickets: List<TicketResponse>): List<Strin
     return keys.filter { key -> generateSequence(parentOf[key]) { parentOf[it] }.none { it in set } }
 }
 
+/** A row the table shows: a ticket, how deep it's nested, and whether it has rows under it to collapse. */
+data class VisibleRow(val ticket: TicketResponse, val depth: Int, val hasChildren: Boolean, val collapsed: Boolean)
+
+/**
+ * The rows of a nested list that aren't under a collapsed one. A row has children when the next
+ * row is nested deeper, which nestUnderParents guarantees for a parent in the list.
+ */
+fun visibleRows(rows: List<Nested<TicketResponse>>, collapsed: Set<String>): List<VisibleRow> {
+    val visible = mutableListOf<VisibleRow>()
+    var hiddenBelow: Int? = null // rows deeper than this are under a collapsed row
+    rows.forEachIndexed { index, (ticket, depth) ->
+        if (hiddenBelow != null && depth > hiddenBelow) return@forEachIndexed
+        hiddenBelow = null
+        val hasChildren = rows.getOrNull(index + 1)?.let { it.depth > depth } == true
+        val isCollapsed = hasChildren && ticket.key in collapsed
+        visible += VisibleRow(ticket, depth, hasChildren, isCollapsed)
+        if (isCollapsed) hiddenBelow = depth
+    }
+    return visible
+}
+
 data class AllState(
     val archived: Boolean = false,                 // the Archived view instead of All
     val sections: List<TicketGroup> = emptyList(), // every category with tickets shown
     val totalCount: Int = 0,                       // every ticket loaded, shown or not
     val sort: TableSort? = null,                   // null = key order
-    val showDone: Boolean = false,
+    val hiddenStatuses: Set<TicketStatus> = emptySet(), // the filter: these statuses' tickets aren't shown
+    val progress: Map<String, ChildProgress> = emptyMap(), // by parent key
     val filtersOpen: Boolean = true,               // the filters panel on the right
+    val collapsedCategories: Set<String> = emptySet(), // category names
+    val collapsedTickets: Set<String> = emptySet(),    // keys of parents whose children are hidden
     val selected: Set<String> = emptySet(),        // keys of the selected rows, all of them shown
     val updating: Set<String> = emptySet(),        // keys of tickets with a status change in flight
     val loading: Boolean = false,
@@ -102,17 +146,21 @@ data class AllState(
         return shownTickets.filter { it.key in keys }
     }
 
-    /** Every shown ticket, top to bottom. */
-    val shownTickets: List<TicketResponse> get() = sections.flatMap { it.tickets }
+    /** The section's rows that aren't collapsed away, or none when the whole category is collapsed. */
+    fun visibleRows(section: TicketGroup): List<VisibleRow> =
+        if (section.categoryName in collapsedCategories) emptyList() else visibleRows(section.rows, collapsedTickets)
+
+    /** Every shown ticket, top to bottom, leaving out collapsed ones. */
+    val shownTickets: List<TicketResponse> get() = sections.flatMap { section -> visibleRows(section).map { it.ticket } }
 }
 
 /**
- * Every ticket that isn't archived, by category, sortable by any column and with Done tickets
- * optional, with each ticket's status changeable. Rows can be selected like in File Explorer, and
- * archived. The filter choices are remembered between runs.
+ * Every ticket that isn't archived, by category, sortable by any column and filterable by status,
+ * with each ticket's status changeable. Rows can be selected like in File Explorer, and archived.
+ * The filter choices are remembered between runs.
  *
- * With [archived], the same table lists the archived tickets instead, whatever their status, to
- * restore or delete for good.
+ * With [archived], the same table lists the archived tickets instead, to restore or delete for
+ * good. It keeps its own filters.
  */
 class AllViewModel(
     private val api: BufferApi = ApiClient.api,
@@ -121,10 +169,10 @@ class AllViewModel(
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
-        if (archived) AllState(archived = true, showDone = true, filtersOpen = false)
-        else AllState(
-            showDone = settings.getBoolean(SHOW_DONE, false),
-            filtersOpen = settings.getBoolean(FILTERS_OPEN, true),
+        AllState(
+            archived = archived,
+            hiddenStatuses = savedHiddenStatuses(),
+            filtersOpen = settings.getBoolean(settingKey("filtersOpen"), true),
         )
     )
     val state: StateFlow<AllState> = _state.asStateFlow()
@@ -135,6 +183,13 @@ class AllViewModel(
 
     // Where a Shift-click range starts: the last row clicked without Shift
     private var anchor: String? = null
+
+    // Parents collapse by default when their children are all in Backlog; a click on the arrow
+    // overrides that either way, and the override lasts while the app is open
+    private var collapsedByDefault: Set<String> = emptySet()
+    private var collapsedByUser: Set<String> = emptySet()
+    private var expandedByUser: Set<String> = emptySet()
+    private val collapsedTickets get() = collapsedByDefault - expandedByUser + collapsedByUser
 
     init {
         refresh()
@@ -151,7 +206,12 @@ class AllViewModel(
                 }
                 this@AllViewModel.tickets = tickets
                 categoryNames = categories.associate { it.key to it.name }
-                _state.update { it.withSections(sections(it.sort, it.showDone)).copy(totalCount = tickets.size, loading = false) }
+                collapsedByDefault = backlogOnlyParents(tickets)
+                _state.update {
+                    it.copy(collapsedTickets = collapsedTickets)
+                        .withSections(sections(it.sort, it.hiddenStatuses))
+                        .copy(totalCount = tickets.size, progress = childProgress(tickets), loading = false)
+                }
             } catch (e: IOException) {
                 _state.update { it.copy(loading = false, error = "Can't reach the server") }
             } catch (e: HttpException) {
@@ -243,6 +303,25 @@ class AllViewModel(
         if (key !in _state.value.selected) select(key)
     }
 
+    // --- collapsing ---
+
+    fun toggleCategory(name: String) = _state.update {
+        val collapsed = if (name in it.collapsedCategories) it.collapsedCategories - name else it.collapsedCategories + name
+        it.copy(collapsedCategories = collapsed).withVisibleSelection()
+    }
+
+    /** Collapses or expands the rows under a ticket. */
+    fun toggleTicket(key: String) {
+        if (key in collapsedTickets) {
+            collapsedByUser -= key
+            expandedByUser += key
+        } else {
+            expandedByUser -= key
+            collapsedByUser += key
+        }
+        _state.update { it.copy(collapsedTickets = collapsedTickets).withVisibleSelection() }
+    }
+
     fun clearSelection() {
         anchor = null
         _state.update { it.copy(selected = emptySet()) }
@@ -256,39 +335,57 @@ class AllViewModel(
                 !it.sort.descending -> TableSort(column, descending = true)
                 else -> null
             }
-            it.copy(sort = sort, sections = sections(sort, it.showDone))
+            it.copy(sort = sort, sections = sections(sort, it.hiddenStatuses))
         }
     }
 
-    fun setShowDone(show: Boolean) {
-        if (archived) return // the Archived view always shows every status
-        settings.putBoolean(SHOW_DONE, show)
-        _state.update { it.withSections(sections(it.sort, show)).copy(showDone = show) }
+    // --- filtering by status: a ticked status is shown ---
+
+    /** Ticks or unticks a status: shows or hides its tickets. */
+    fun toggleStatusShown(status: TicketStatus) {
+        val hidden = _state.value.hiddenStatuses
+        setHiddenStatuses(if (status in hidden) hidden - status else hidden + status)
+    }
+
+    /** Shows just this status's tickets. */
+    fun showOnly(status: TicketStatus) = setHiddenStatuses(TicketStatus.entries.toSet() - status)
+
+    fun showAllStatuses() = setHiddenStatuses(emptySet())
+
+    private fun setHiddenStatuses(hidden: Set<TicketStatus>) {
+        settings.putString(settingKey("hiddenStatuses"), encodeStatuses(hidden))
+        _state.update { it.withSections(sections(it.sort, hidden)).copy(hiddenStatuses = hidden) }
     }
 
     fun toggleFilters() {
-        if (archived) return // nothing to filter there yet
         val open = !_state.value.filtersOpen
-        settings.putBoolean(FILTERS_OPEN, open)
+        settings.putBoolean(settingKey("filtersOpen"), open)
         _state.update { it.copy(filtersOpen = open) }
     }
 
-    /** New sections, dropping rows that are no longer shown from the selection. */
-    private fun AllState.withSections(sections: List<TicketGroup>): AllState {
-        val shown = sections.flatMap { it.tickets }.map { it.key }.toSet()
-        return copy(sections = sections, selected = selected intersect shown)
+    /**
+     * The statuses hidden last time. At first All hides Done and Archived hides nothing; All's old
+     * Show Done checkbox, from before this filter, carries over.
+     */
+    private fun savedHiddenStatuses(): Set<TicketStatus> {
+        settings.getString(settingKey("hiddenStatuses"))?.let { return decodeStatuses(it) }
+        val showDone = archived || settings.getBoolean("all.showDone", false)
+        return if (showDone) emptySet() else setOf(TicketStatus.DONE)
     }
 
-    private fun sections(sort: TableSort?, showDone: Boolean): List<TicketGroup> {
-        val shown = if (showDone) tickets else withoutDone(tickets)
+    /** All and Archived each remember their own filters. */
+    private fun settingKey(name: String) = (if (archived) "archived." else "all.") + name
+
+    /** New sections, dropping rows that are no longer shown from the selection. */
+    private fun AllState.withSections(sections: List<TicketGroup>): AllState = copy(sections = sections).withVisibleSelection()
+
+    /** Rows hidden by a filter or a collapse can't stay selected, or a right-click would act on them unseen. */
+    private fun AllState.withVisibleSelection(): AllState = copy(selected = selected intersect shownTickets.map { it.key }.toSet())
+
+    private fun sections(sort: TableSort?, hiddenStatuses: Set<TicketStatus>): List<TicketGroup> {
+        val shown = if (hiddenStatuses.isEmpty()) tickets else filterKeepingParents(tickets) { it.status !in hiddenStatuses }
         return groupByCategory(sortTickets(shown, sort), categoryNames)
     }
 
     private fun ticket(key: String): TicketResponse? = tickets.firstOrNull { it.key == key }
-
-    private companion object {
-        // Settings keys
-        const val SHOW_DONE = "all.showDone"
-        const val FILTERS_OPEN = "all.filtersOpen"
-    }
 }

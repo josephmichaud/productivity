@@ -5,6 +5,9 @@ import androidx.compose.foundation.ContextMenuItem
 import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,9 @@ import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
@@ -70,6 +76,7 @@ import io.github.josephmichaud.productivity.desktop.ui.typeLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import java.awt.Toolkit
+import java.awt.event.MouseEvent
 import java.awt.datatransfer.StringSelection
 
 // Table layout: Name takes the remaining width, the other columns are fixed so they line up
@@ -80,6 +87,7 @@ private val estimateWidth = 80.dp
 private val rowHeight = 28.dp
 private val sidePadding = 16.dp
 private val indentStep = 24.dp // per level a ticket sits under its parent
+private val arrowSize = 20.dp  // the expand/collapse arrow, or the space where it would be
 
 /**
  * Every ticket in a compact table, one section per category, with the column headings always in view,
@@ -91,14 +99,15 @@ fun AllScreen(
     viewModel: AllViewModel = viewModel { AllViewModel() },
     onEdit: (TicketResponse) -> Unit = {},
     onAddChild: (parent: TicketResponse) -> Unit = {},
+    onAddInCategory: (categoryKey: String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     Row(Modifier.fillMaxSize()) {
-        TicketTable(state, viewModel, onEdit, onAddChild, Modifier.weight(1f))
+        TicketTable(state, viewModel, onEdit, onAddChild, onAddInCategory, Modifier.weight(1f))
         if (state.filtersOpen) {
             VerticalDivider()
-            FiltersPanel(state.showDone, viewModel::setShowDone)
+            FiltersPanel(state.hiddenStatuses, viewModel::toggleStatusShown, viewModel::showOnly, viewModel::showAllStatuses)
         }
     }
 }
@@ -109,6 +118,7 @@ private fun TicketTable(
     viewModel: AllViewModel,
     onEdit: (TicketResponse) -> Unit,
     onAddChild: (TicketResponse) -> Unit,
+    onAddInCategory: (String) -> Unit,
     modifier: Modifier,
 ) {
     // Tickets waiting for the "delete for good?" answer
@@ -129,9 +139,7 @@ private fun TicketTable(
             Box(Modifier.weight(1f))
             if (state.loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             TextButton(onClick = viewModel::refresh) { Text("Refresh") }
-            if (!state.archived) {
-                TextButton(onClick = viewModel::toggleFilters) { Text(if (state.filtersOpen) "Hide filters" else "Filters") }
-            }
+            TextButton(onClick = viewModel::toggleFilters) { Text(if (state.filtersOpen) "Hide filters" else "Filters") }
         }
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp))
@@ -145,17 +153,25 @@ private fun TicketTable(
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 if (state.sections.isEmpty() && !state.loading && state.error == null) {
                     val hint = when {
+                        state.totalCount > 0 -> "No tickets match the filters."
                         state.archived -> "Nothing archived."
-                        state.totalCount == 0 -> "No tickets yet."
-                        else -> "Every ticket is Done. Tick Show Done to see them."
+                        else -> "No tickets yet."
                     }
                     item { Text(hint, Modifier.padding(sidePadding), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 state.sections.forEach { section ->
                     item(key = "category-${section.categoryName}") {
-                        CategoryRow(section.categoryName, section.rows.size)
+                        CategoryRow(
+                            section.categoryName,
+                            section.rows.size,
+                            collapsed = section.categoryName in state.collapsedCategories,
+                            onToggle = { viewModel.toggleCategory(section.categoryName) },
+                            // Archived tickets only get restored or deleted, so nothing is added there
+                            onAdd = if (state.archived) null else { { onAddInCategory(section.categoryKey) } },
+                        )
                     }
-                    items(section.rows, key = { it.item.key }) { (ticket, depth) ->
+                    items(state.visibleRows(section), key = { it.ticket.key }) { row ->
+                        val ticket = row.ticket
                         ContextMenuArea(items = {
                             val targets = state.menuTargets(ticket.key)
                             if (state.archived) {
@@ -165,11 +181,17 @@ private fun TicketTable(
                             }
                         }) {
                             TicketRow(
-                                ticket,
-                                depth,
+                                row,
+                                progress = state.progress[ticket.key],
+                                onToggle = { viewModel.toggleTicket(ticket.key) },
+                                // Subtasks are the bottom level, so they can't have children
+                                onAddChild = if (state.archived || ticket.type == TicketType.SUBTASK) null else { { onAddChild(ticket) } },
                                 selected = ticket.key in state.selected,
                                 updating = ticket.key in state.updating,
-                                onPress = { event -> onRowPress(event, ticket.key, viewModel) },
+                                onPress = { event ->
+                                    // Archived tickets aren't edited, only restored or deleted
+                                    onRowPress(event, ticket.key, viewModel, onOpen = { if (!state.archived) onEdit(ticket) })
+                                },
                                 onSetStatus = { viewModel.setStatus(ticket.key, it) },
                             )
                         }
@@ -219,9 +241,17 @@ private fun ConfirmDeleteDialog(targets: List<TicketResponse>, onConfirm: () -> 
     )
 }
 
-/** Choices for which tickets the table shows. */
+/**
+ * Choices for which tickets the table shows: a ticked status is shown. "Only" shows just one status.
+ * A parent stays when something under it is shown, so nothing appears without its place in the tree.
+ */
 @Composable
-private fun FiltersPanel(showDone: Boolean, onShowDoneChange: (Boolean) -> Unit) {
+private fun FiltersPanel(
+    hiddenStatuses: Set<TicketStatus>,
+    onToggle: (TicketStatus) -> Unit,
+    onShowOnly: (TicketStatus) -> Unit,
+    onShowAll: () -> Unit,
+) {
     Column(
         Modifier
             .fillMaxHeight()
@@ -231,16 +261,43 @@ private fun FiltersPanel(showDone: Boolean, onShowDoneChange: (Boolean) -> Unit)
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Filters", style = MaterialTheme.typography.titleSmall)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(4.dp))
-                .toggleable(value = showDone, role = Role.Checkbox, onValueChange = onShowDoneChange)
-                .pointerHoverIcon(PointerIcon.Hand),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = showDone, onCheckedChange = null) // the whole row toggles it
-            Text("Show Done", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Status", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+            if (hiddenStatuses.isNotEmpty()) TextButton(onClick = onShowAll) { Text("Show all") }
+        }
+        TicketStatus.entries.forEach { status ->
+            StatusFilterRow(status, shown = status !in hiddenStatuses, onToggle = { onToggle(status) }, onShowOnly = { onShowOnly(status) })
+        }
+    }
+}
+
+/** A status's checkbox and tag, with an "Only" link while it's hovered. */
+@Composable
+private fun StatusFilterRow(status: TicketStatus, shown: Boolean, onToggle: () -> Unit, onShowOnly: () -> Unit) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .hoverable(hover)
+            .toggleable(value = shown, role = Role.Checkbox, onValueChange = { onToggle() })
+            .pointerHoverIcon(PointerIcon.Hand),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = shown, onCheckedChange = null) // the whole row toggles it
+        StatusTag(status, Modifier.padding(start = 4.dp))
+        Box(Modifier.weight(1f)) // pushes "Only" to the right
+        if (hovered) {
+            Text(
+                "Only",
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClickLabel = "Show only ${statusLabel(status)}", onClick = onShowOnly)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -249,7 +306,7 @@ private fun FiltersPanel(showDone: Boolean, onShowDoneChange: (Boolean) -> Unit)
 @Composable
 private fun HeaderRow(sort: TableSort?, onSort: (SortColumn) -> Unit) {
     TableRow(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
-        Heading("Name", SortColumn.NAME, sort, onSort, Modifier.weight(1f))
+        Heading("Name", SortColumn.NAME, sort, onSort, Modifier.weight(1f).padding(start = arrowSize)) // past the arrows
         Heading("Key", SortColumn.KEY, sort, onSort, Modifier.width(keyWidth))
         Heading("Type", SortColumn.TYPE, sort, onSort, Modifier.width(typeWidth))
         Heading("Status", SortColumn.STATUS, sort, onSort, Modifier.width(statusWidth), centered = true) // over the centered tags
@@ -295,30 +352,53 @@ private fun Heading(
     }
 }
 
-/** A category's name and how many tickets it has, above its tickets. */
+/**
+ * A category's name and how many tickets it has, above its tickets. Clicking it collapses or expands
+ * them; hovering shows a button to add a ticket in it.
+ */
 @Composable
-private fun CategoryRow(name: String, count: Int) {
-    Column {
-        TableRow(Modifier.padding(top = 8.dp)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Text(
-                "  $count",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+private fun CategoryRow(name: String, count: Int, collapsed: Boolean, onToggle: () -> Unit, onAdd: (() -> Unit)?) {
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    Column(Modifier.padding(top = 8.dp)) {
+        TableRow(
+            Modifier
+                .hoverable(hover)
+                .clickable(onClickLabel = if (collapsed) "Expand $name" else "Collapse $name", onClick = onToggle)
+                .pointerHoverIcon(PointerIcon.Hand)
+        ) {
+            // Spans the Name column, so the add button lines up with the tickets' ones
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                ExpandArrow(collapsed, tint = MaterialTheme.colorScheme.primary)
+                Text(name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "  $count",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                AddButtonSlot(if (hovered) onAdd else null, "Add a ticket in $name")
+            }
+            Box(Modifier.width(keyWidth + typeWidth + statusWidth + estimateWidth)) // the other columns
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
-/** Selects rows like File Explorer: click, Ctrl+click to add or remove, Shift+click for a range. */
-private fun onRowPress(event: PointerEvent, key: String, viewModel: AllViewModel) {
+/** Selects rows like File Explorer: click, Ctrl+click to add or remove, Shift+click for a range, double-click to open. */
+private fun onRowPress(event: PointerEvent, key: String, viewModel: AllViewModel, onOpen: () -> Unit) {
     val modifiers = event.keyboardModifiers
     when {
         event.buttons.isSecondaryPressed -> viewModel.selectForMenu(key) // the right-click menu opens too
         modifiers.isShiftPressed -> viewModel.selectRange(key)
         modifiers.isCtrlPressed || modifiers.isMetaPressed -> viewModel.toggleSelected(key)
-        else -> viewModel.select(key)
+        else -> {
+            viewModel.select(key)
+            // A double-click, at Windows' double-click speed, opens the ticket. A press already taken
+            // by the row's arrow or status tag is a click on those, not on the ticket.
+            val clicks = (event.nativeEvent as? MouseEvent)?.clickCount ?: 1
+            if (clicks == 2 && event.changes.none { it.isConsumed }) onOpen()
+        }
     }
 }
 
@@ -366,21 +446,45 @@ private fun copyToClipboard(text: String) =
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun TicketRow(
-    ticket: TicketResponse,
-    depth: Int,
+    row: VisibleRow,
+    progress: ChildProgress?,
+    onToggle: () -> Unit,
+    onAddChild: (() -> Unit)?,
     selected: Boolean,
     updating: Boolean,
     onPress: (PointerEvent) -> Unit,
     onSetStatus: (TicketStatus) -> Unit,
 ) {
+    val ticket = row.ticket
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
     val style = MaterialTheme.typography.bodyMedium
     val color = if (ticket.status == TicketStatus.DONE) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
     TableRow(
         Modifier
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .hoverable(hover)
             .onPointerEvent(PointerEventType.Press) { onPress(it) }
     ) {
-        Cell(ticket.name, Modifier.weight(1f).padding(start = indentStep * depth), style, color)
+        Row(Modifier.weight(1f).padding(start = indentStep * row.depth), verticalAlignment = Alignment.CenterVertically) {
+            if (row.hasChildren) {
+                ExpandArrow(
+                    row.collapsed,
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClickLabel = if (row.collapsed) "Expand" else "Collapse", onClick = onToggle)
+                        .pointerHoverIcon(PointerIcon.Hand),
+                )
+            } else {
+                Box(Modifier.size(arrowSize)) // keeps names lined up with those that have an arrow
+            }
+            // The badge sits right after the name; a long name gives way to it
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Cell(ticket.name, Modifier.weight(1f, fill = false), style, color)
+                progress?.let { ProgressBadge(it) }
+            }
+            AddButtonSlot(if (hovered) onAddChild else null, "Add a child ticket")
+        }
         Cell(ticket.key, Modifier.width(keyWidth), style, color)
         Cell(typeLabel(ticket.type), Modifier.width(typeWidth), style, color)
         Box(Modifier.width(statusWidth).padding(end = 8.dp), contentAlignment = Alignment.Center) {
@@ -388,6 +492,55 @@ private fun TicketRow(
         }
         Cell(ticket.estimateMinutes?.let(::durationLabel).orEmpty(), Modifier.width(estimateWidth), style, color)
     }
+}
+
+/**
+ * The right end of the Name column, holding a small "+" while its row is hovered ([onClick] set).
+ * The space is kept either way, so every row's "+" is in the same place and names don't shift.
+ */
+@Composable
+private fun AddButtonSlot(onClick: (() -> Unit)?, label: String) {
+    Box(Modifier.padding(end = 12.dp).size(arrowSize)) { // the gap keeps it apart from the Key column
+        if (onClick != null) {
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClickLabel = label, onClick = onClick)
+                    .pointerHoverIcon(PointerIcon.Hand),
+            )
+        }
+    }
+}
+
+/** "2/5": how many of a parent's children are Done. */
+@Composable
+private fun ProgressBadge(progress: ChildProgress) {
+    Text(
+        "${progress.done}/${progress.total}",
+        Modifier
+            .padding(end = 8.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, tagShape)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
+    )
+}
+
+/** Points right when collapsed, down when expanded. */
+@Composable
+private fun ExpandArrow(collapsed: Boolean, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Icon(
+        if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Filled.KeyboardArrowDown,
+        contentDescription = if (collapsed) "Collapsed" else "Expanded",
+        tint = tint,
+        modifier = modifier.size(arrowSize),
+    )
 }
 
 /** Tag colors for each status, picked for the light theme. Backlog has none, so it reads as plain text. */
@@ -398,7 +551,7 @@ private fun statusColors(status: TicketStatus): Pair<Color, Color>? = when (stat
     TicketStatus.DONE -> Color(0xFFD5F2DC) to Color(0xFF1E6B35)        // green
 }
 
-/** The status tag; clicking it lists the other statuses, the next ones in the workflow first. */
+/** The status tag; clicking it lists every status in workflow order, with the current one ticked. */
 @Composable
 private fun StatusPicker(current: TicketStatus, updating: Boolean, onSelect: (TicketStatus) -> Unit) {
     if (updating) {
@@ -415,9 +568,13 @@ private fun StatusPicker(current: TicketStatus, updating: Boolean, onSelect: (Ti
                 .pointerHoverIcon(PointerIcon.Hand),
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            nextStatuses(current).forEach { status ->
+            // Always workflow order, so each status is in the same place every time
+            TicketStatus.entries.forEach { status ->
                 DropdownMenuItem(
                     text = { StatusTag(status) },
+                    trailingIcon = if (status == current) {
+                        { Icon(Icons.Filled.Check, contentDescription = "Current status", Modifier.size(16.dp)) }
+                    } else null,
                     onClick = {
                         expanded = false
                         onSelect(status)
@@ -444,6 +601,7 @@ private fun StatusTag(status: TicketStatus, modifier: Modifier = Modifier) {
         style = if (colors != null) style.copy(fontWeight = FontWeight.SemiBold) else style,
         color = colors?.second ?: MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
+        softWrap = false, // a label is never cut at a space, like "In Progress" to "In"
     )
 }
 

@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
@@ -36,14 +38,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 
 /**
- * The add form as a pop-up over the current screen, adding anywhere or under [parent], or changing
+ * The add form as a pop-up over the current screen, adding anywhere (starting in [categoryKey]) or
+ * under [parent], or changing
  * [editing]. Each time it opens the form starts fresh; Esc, the close button or clicking outside
  * closes it, and so does saving an edit.
  */
 @Composable
-fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, onClose: () -> Unit) {
+fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, categoryKey: String? = null, onClose: () -> Unit) {
     // A view model store that lives only while the pop-up is open, so the next one starts fresh
-    val owner = remember(parent?.key, editing?.key) {
+    val owner = remember(parent?.key, editing?.key, categoryKey) {
         object : ViewModelStoreOwner {
             override val viewModelStore = ViewModelStore()
         }
@@ -52,7 +55,12 @@ fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, onClose: (
 
     Dialog(onDismissRequest = onClose) {
         Surface(
-            Modifier.size(width = 600.dp, height = 560.dp).onPreviewKeyEvent { event ->
+            Modifier
+                .width(600.dp)
+                // Editing fits its content, up to what the window allows; adding keeps room for
+                // the list of tickets added so far
+                .then(if (editing != null) Modifier.heightIn(max = 640.dp) else Modifier.height(560.dp))
+                .onPreviewKeyEvent { event ->
                 val escape = event.key == Key.Escape && event.type == KeyEventType.KeyDown
                 if (escape) onClose()
                 escape
@@ -73,9 +81,9 @@ fun QuickAddDialog(parent: TicketResponse?, editing: TicketResponse?, onClose: (
                     )
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close") }
                 }
-                Box(Modifier.weight(1f)) {
+                Box(Modifier.weight(1f, fill = false)) {
                     CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                        val viewModel = viewModel { QuickAddViewModel(parent = parent, editing = editing) }
+                        val viewModel = viewModel { QuickAddViewModel(parent = parent, editing = editing, categoryKey = categoryKey) }
                         val state by viewModel.state.collectAsStateWithLifecycle()
                         LaunchedEffect(state.saved) { if (state.saved) onClose() }
                         QuickAddScreen(viewModel)

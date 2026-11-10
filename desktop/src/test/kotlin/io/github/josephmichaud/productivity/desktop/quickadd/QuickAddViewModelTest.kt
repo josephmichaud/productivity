@@ -174,6 +174,18 @@ class QuickAddViewModelTest {
         assertEquals(CreateTicketRequest("Send invites", "WORK", TicketType.STORY, parentKey = "WORK-031"), api.lastRequest)
     }
 
+    @Test
+    fun `adding from a category starts in it, and the category can still change`() {
+        val viewModel = QuickAddViewModel(api, categoryKey = "WORK")
+        assertEquals("WORK", viewModel.state.value.categoryKey)
+        assertNull(viewModel.state.value.parent)
+
+        viewModel.onTextChange("Write report")
+        viewModel.submit()
+
+        assertEquals(CreateTicketRequest("Write report", "WORK"), api.lastRequest)
+    }
+
     // --- editing ---
 
     private val original = TicketResponse(
