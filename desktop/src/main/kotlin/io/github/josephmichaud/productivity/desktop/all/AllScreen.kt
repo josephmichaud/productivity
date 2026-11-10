@@ -87,6 +87,10 @@ import io.github.josephmichaud.productivity.desktop.ui.typeLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import java.awt.Toolkit
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.awt.event.MouseEvent
 import java.awt.datatransfer.StringSelection
 
@@ -158,6 +162,17 @@ private fun TicketTable(
         }
         state.error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp))
+        }
+        state.savedAt?.let { savedAt ->
+            // Says how old the tickets are while the table shows the saved copy
+            val note = if (state.loading) "Showing tickets saved ${savedTimeLabel(savedAt)} while the server answers"
+            else "Showing tickets saved ${savedTimeLabel(savedAt)}. Changes need the server."
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp),
+            )
         }
 
         HeaderRow(state.sort, viewModel::sortBy)
@@ -446,6 +461,13 @@ private fun onTableKey(event: KeyEvent, state: AllState, viewModel: AllViewModel
         else -> return false
     }
     return true
+}
+
+/** "at 3:42 PM" for today, "on Nov 8 at 3:42 PM" before that. */
+private fun savedTimeLabel(epochMillis: Long): String {
+    val time = Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault())
+    val clock = time.format(DateTimeFormatter.ofPattern("h:mm a"))
+    return if (time.toLocalDate() == LocalDate.now()) "at $clock" else "on ${time.format(DateTimeFormatter.ofPattern("MMM d"))} at $clock"
 }
 
 /** Where a ticket's row is in the table's list, counting the category headings above it. */

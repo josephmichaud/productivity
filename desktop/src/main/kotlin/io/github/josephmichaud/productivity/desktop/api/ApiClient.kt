@@ -101,7 +101,7 @@ private fun bearerToken(apiToken: String) = Interceptor { chain ->
 
 object ApiClient {
     /** The local server by default; run with -Dbuffer.apiBaseUrl=... to point elsewhere. */
-    private val baseUrl: String = System.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
+    val baseUrl: String = System.getProperty("buffer.apiBaseUrl") ?: "http://localhost:8080/"
 
     /** From -Dbuffer.apiToken (set from local.properties by the build), or the BUFFER_API_TOKEN environment variable. */
     private val apiToken: String = System.getProperty("buffer.apiToken") ?: System.getenv("BUFFER_API_TOKEN") ?: ""

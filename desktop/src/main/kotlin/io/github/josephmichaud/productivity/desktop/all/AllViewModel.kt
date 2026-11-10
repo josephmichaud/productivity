@@ -4,8 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.josephmichaud.productivity.desktop.api.ApiClient
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
+import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
+import io.github.josephmichaud.productivity.desktop.cache.CachedTickets
+import io.github.josephmichaud.productivity.desktop.cache.FileTicketCache
+import io.github.josephmichaud.productivity.desktop.cache.TicketCache
 import io.github.josephmichaud.productivity.desktop.settings.LocalSettings
 import io.github.josephmichaud.productivity.desktop.settings.Settings
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
@@ -173,6 +177,7 @@ data class AllState(
     val updating: Set<String> = emptySet(),        // keys of tickets with a status change in flight
     val loading: Boolean = false,
     val error: String? = null,
+    val savedAt: Long? = null, // set while the table shows the saved copy, not the server's answer (epoch ms)
 ) {
     val ticketCount: Int get() = sections.sumOf { it.rows.size }
 
@@ -211,6 +216,7 @@ class AllViewModel(
     private val api: BufferApi = ApiClient.api,
     private val settings: Settings = LocalSettings,
     private val archived: Boolean = false,
+    private val cache: TicketCache = FileTicketCache.forCurrentServer,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -234,10 +240,19 @@ class AllViewModel(
     private val ticketCollapsing = Collapsing()   // by ticket key
     private val categoryCollapsing = Collapsing() // by category name
 
+    private val cacheName = if (archived) "archived" else "all"
+
     init {
+        // The saved copy shows straight away, so opening doesn't wait on the server, which can take
+        // about 15 seconds to wake up; the server's answer then replaces it
+        cache.load(cacheName)?.let { saved ->
+            show(saved.tickets, saved.categories)
+            _state.update { it.copy(savedAt = saved.savedAt) }
+        }
         refresh()
     }
 
+    /** Loads from the server. If it can't be reached, whatever is showing (e.g. the saved copy) stays. */
     fun refresh() {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
@@ -247,20 +262,27 @@ class AllViewModel(
                     val categories = async { api.categories() }
                     tickets.await() to categories.await()
                 }
-                this@AllViewModel.tickets = tickets
-                categoryNames = categories.associate { it.key to it.name }
-                ticketCollapsing.byDefault = if (archived) tickets.mapNotNull { it.parentKey }.toSet() else backlogOnlyParents(tickets)
-                categoryCollapsing.byDefault = if (archived) tickets.map { categoryNames[it.category] ?: it.category }.toSet() else emptySet()
-                _state.update {
-                    it.copy(collapsedTickets = ticketCollapsing.collapsed, collapsedCategories = categoryCollapsing.collapsed)
-                        .withSections(sections(it.sort, it.hiddenStatuses))
-                        .copy(totalCount = tickets.size, progress = childProgress(tickets), loading = false)
-                }
+                show(tickets, categories)
+                _state.update { it.copy(loading = false, savedAt = null) }
+                cache.save(cacheName, CachedTickets(System.currentTimeMillis(), tickets, categories))
             } catch (e: IOException) {
                 _state.update { it.copy(loading = false, error = "Can't reach the server") }
             } catch (e: HttpException) {
                 _state.update { it.copy(loading = false, error = "Server error (${e.code()})") }
             }
+        }
+    }
+
+    /** Puts a set of tickets in the table, from the server or the saved copy. */
+    private fun show(tickets: List<TicketResponse>, categories: List<CategoryResponse>) {
+        this.tickets = tickets
+        categoryNames = categories.associate { it.key to it.name }
+        ticketCollapsing.byDefault = if (archived) tickets.mapNotNull { it.parentKey }.toSet() else backlogOnlyParents(tickets)
+        categoryCollapsing.byDefault = if (archived) tickets.map { categoryNames[it.category] ?: it.category }.toSet() else emptySet()
+        _state.update {
+            it.copy(collapsedTickets = ticketCollapsing.collapsed, collapsedCategories = categoryCollapsing.collapsed)
+                .withSections(sections(it.sort, it.hiddenStatuses))
+                .copy(totalCount = tickets.size, progress = childProgress(tickets))
         }
     }
 

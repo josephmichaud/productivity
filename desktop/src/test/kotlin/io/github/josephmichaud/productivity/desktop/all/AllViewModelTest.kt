@@ -8,6 +8,8 @@ import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.UpdateStatusRequest
+import io.github.josephmichaud.productivity.desktop.cache.CachedTickets
+import io.github.josephmichaud.productivity.desktop.cache.TicketCache
 import io.github.josephmichaud.productivity.desktop.settings.Settings
 import io.github.josephmichaud.productivity.desktop.tickets.TicketGroup
 import io.github.josephmichaud.productivity.shared.Nested
@@ -45,10 +47,11 @@ class AllViewModelTest {
     )
 
     private val settings = InMemorySettings()
+    private val cache = InMemoryCache()
 
     /** Most tests show every status, so they can check them all; [hideDone] gives All's usual filter. */
     private fun viewModel(api: FakeApi = this.api, hideDone: Boolean = false) =
-        AllViewModel(api, settings).apply {
+        AllViewModel(api, settings, cache = cache).apply {
             showAllStatuses()
             if (hideDone) toggleStatusShown(TicketStatus.DONE)
         }
@@ -107,7 +110,7 @@ class AllViewModelTest {
 
     @Test
     fun `Done tickets are hidden at first, and the count says how many are shown`() {
-        val state = AllViewModel(api, InMemorySettings()).state.value
+        val state = AllViewModel(api, InMemorySettings(), cache = cache).state.value
 
         assertEquals(setOf(TicketStatus.DONE), state.hiddenStatuses)
         assertEquals(
@@ -163,11 +166,11 @@ class AllViewModelTest {
         viewModel.showOnly(TicketStatus.TODO)
         viewModel.toggleFilters()
 
-        val reopened = AllViewModel(api, settings).state.value
+        val reopened = AllViewModel(api, settings, cache = cache).state.value
         assertEquals(TicketStatus.entries.toSet() - TicketStatus.TODO, reopened.hiddenStatuses)
         assertFalse(reopened.filtersOpen)
 
-        val archived = AllViewModel(api, settings, archived = true).state.value
+        val archived = AllViewModel(api, settings, archived = true, cache = cache).state.value
         assertTrue(archived.hiddenStatuses.isEmpty())
         assertTrue(archived.filtersOpen)
     }
@@ -176,7 +179,7 @@ class AllViewModelTest {
     fun `All keeps an earlier Show Done choice until a filter is saved`() {
         val settings = InMemorySettings().apply { putBoolean("all.showDone", true) }
 
-        assertTrue(AllViewModel(api, settings).state.value.hiddenStatuses.isEmpty())
+        assertTrue(AllViewModel(api, settings, cache = cache).state.value.hiddenStatuses.isEmpty())
     }
 
     @Test
@@ -204,6 +207,50 @@ class AllViewModelTest {
         assertNull(viewModel.state.value.view)
         viewModel.showOnly(TicketStatus.DONE) // the same as the Done view, however it was set
         assertEquals(StatusView.DONE, viewModel.state.value.view)
+    }
+
+    // --- the saved copy ---
+
+    @Test
+    fun `each load from the server is saved, and the table shows the server's tickets`() {
+        val viewModel = viewModel()
+
+        assertNull(viewModel.state.value.savedAt)
+        assertEquals(5, cache.saved.getValue("all").tickets.size)
+        assertEquals(listOf("HOME", "WORK"), cache.saved.getValue("all").categories.map { it.key })
+    }
+
+    @Test
+    fun `when the server can't be reached, the saved copy is shown and says when it's from`() {
+        cache.saved["all"] = CachedTickets(savedAt = 1_000L, tickets = listOf(ticket("WORK-031", "Write report", TicketStatus.TODO)), categories = api.categoryList)
+        api.failLoad = IOException("offline")
+
+        val state = AllViewModel(api, settings, cache = cache).state.value
+
+        assertEquals(listOf("WORK-031"), state.shownTickets.map { it.key })
+        assertEquals("Work", state.sections.single().categoryName)
+        assertEquals(1_000L, state.savedAt)
+        assertEquals("Can't reach the server", state.error)
+    }
+
+    @Test
+    fun `the saved copy is replaced as soon as the server answers`() {
+        cache.saved["all"] = CachedTickets(savedAt = 1_000L, tickets = listOf(ticket("WORK-099", "Old", TicketStatus.TODO)), categories = api.categoryList)
+
+        val state = AllViewModel(api, settings, cache = cache).state.value
+
+        assertFalse("WORK-099" in state.shownTickets.map { it.key })
+        assertNull(state.savedAt)
+    }
+
+    @Test
+    fun `All and Archived keep separate copies`() {
+        api.archived += "HOME-003"
+        viewModel()
+        AllViewModel(api, settings, archived = true, cache = cache)
+
+        assertFalse("HOME-003" in cache.saved.getValue("all").tickets.map { it.key })
+        assertEquals(listOf("HOME-003"), cache.saved.getValue("archived").tickets.map { it.key })
     }
 
     // --- sorting ---
@@ -585,7 +632,7 @@ class AllViewModelTest {
     @Test
     fun `the Archived view lists only archived tickets, every status at first, and can be filtered`() {
         api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
-        val viewModel = AllViewModel(api, settings, archived = true)
+        val viewModel = AllViewModel(api, settings, archived = true, cache = cache)
 
         assertTrue(viewModel.state.value.archived)
         assertEquals(listOf("HOME-003", "WORK-032", "WORK-033"), viewModel.state.value.loadedKeys())
@@ -597,7 +644,7 @@ class AllViewModelTest {
     @Test
     fun `the Archived view starts with everything collapsed, categories included`() {
         api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
-        val viewModel = AllViewModel(api, settings, archived = true)
+        val viewModel = AllViewModel(api, settings, archived = true, cache = cache)
         assertTrue(viewModel.state.value.shownTickets.isEmpty())
 
         viewModel.toggleCategory("Work")
@@ -612,7 +659,7 @@ class AllViewModelTest {
     @Test
     fun `restoring and deleting from the Archived view`() {
         api.archived += listOf("WORK-032", "WORK-033", "HOME-003")
-        val viewModel = AllViewModel(api, settings, archived = true)
+        val viewModel = AllViewModel(api, settings, archived = true, cache = cache)
 
         viewModel.restore(listOf("WORK-032"))
         assertEquals(listOf("HOME-003"), viewModel.state.value.loadedKeys())
@@ -656,6 +703,14 @@ class AllViewModelTest {
             parentKey = parent,
             estimateMinutes = estimate,
         )
+
+    private class InMemoryCache : TicketCache {
+        val saved = mutableMapOf<String, CachedTickets>()
+        override fun load(name: String) = saved[name]
+        override fun save(name: String, tickets: CachedTickets) {
+            saved[name] = tickets
+        }
+    }
 
     private class InMemorySettings : Settings {
         private val values = mutableMapOf<String, Any>()
@@ -726,10 +781,12 @@ class AllViewModelTest {
         override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
             error("not used by the All screen")
 
-        override suspend fun categories() = listOf(
+        val categoryList = listOf(
             CategoryResponse("HOME", "Home"),
             CategoryResponse("WORK", "Work"),
         )
+
+        override suspend fun categories() = categoryList
 
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse =
             error("not used by the All screen")
