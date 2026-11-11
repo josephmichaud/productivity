@@ -28,7 +28,7 @@ class ApiModelsTest {
             CreateTicketRequest(
                 name = "Practice guitar scales",
                 category = "HOME",
-                type = TicketType.STORY,
+                type = TicketType.BUG, // not the default, so it has to be sent
                 status = TicketStatus.TODO,
                 description = "20 minutes a day",
                 estimateMinutes = 30,
@@ -37,7 +37,7 @@ class ApiModelsTest {
 
         assertEquals("Practice guitar scales", json.getValue("name").jsonPrimitive.content)
         assertEquals("HOME", json.getValue("category").jsonPrimitive.content)
-        assertEquals("STORY", json.getValue("type").jsonPrimitive.content)
+        assertEquals("BUG", json.getValue("type").jsonPrimitive.content)
         assertEquals("TODO", json.getValue("status").jsonPrimitive.content)
         assertEquals("20 minutes a day", json.getValue("description").jsonPrimitive.content)
         assertEquals(30, json.getValue("estimateMinutes").jsonPrimitive.int)

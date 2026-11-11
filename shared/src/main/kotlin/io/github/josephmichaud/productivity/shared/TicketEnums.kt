@@ -1,4 +1,5 @@
 package io.github.josephmichaud.productivity.shared
 
-enum class TicketType { PROJECT, EPIC, STORY, SUBTASK, TASK, BUG }
+// Largest to smallest, then bugs; sorting by type follows this order
+enum class TicketType { EPIC, TASK, SUBTASK, BUG }
 enum class TicketStatus { BACKLOG, TODO, IN_PROGRESS, DONE }

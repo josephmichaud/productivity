@@ -75,7 +75,7 @@ class TicketControllerTests {
     @Test
     fun `create with a parent in the same category`() {
         post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
-        val result = post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        val result = post("""{"name": "Story", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
 
         assertThat(result).hasStatus(HttpStatus.CREATED)
             .bodyJson().extractingPath("$.parentKey").isEqualTo("WORK-001")
@@ -171,7 +171,7 @@ class TicketControllerTests {
     @Test
     fun `patch with a null parentKey removes the parent`() {
         post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
 
         assertThat(patch("WORK-002", """{"parentKey": null}""")).hasStatusOk()
             .bodyJson().extractingPath("$.parentKey").isNull()
@@ -210,7 +210,7 @@ class TicketControllerTests {
     @Test
     fun `patch rejects a parent change that would create a loop`() {
         post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
 
         assertThat(patch("WORK-001", """{"parentKey": "WORK-002"}""")).hasStatus(HttpStatus.BAD_REQUEST)
         assertThat(patch("WORK-001", """{"parentKey": "WORK-001"}""")).hasStatus(HttpStatus.BAD_REQUEST)
@@ -221,7 +221,7 @@ class TicketControllerTests {
     @Test
     fun `archive hides a ticket and everything under it, which archived=true lists`() {
         post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
         post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-002"}""")
         post("""{"name": "Other", "category": "WORK"}""")
 
@@ -247,9 +247,9 @@ class TicketControllerTests {
     @Test
     fun `unarchive brings back a ticket, everything under it and its archived parents`() {
         post("""{"name": "Epic", "category": "WORK", "type": "EPIC"}""")
-        post("""{"name": "Story", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
         post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-002"}""")
-        post("""{"name": "Sibling", "category": "WORK", "type": "STORY", "parentKey": "WORK-001"}""")
+        post("""{"name": "Sibling", "category": "WORK", "type": "TASK", "parentKey": "WORK-001"}""")
         mvc.post().uri("/api/tickets/WORK-001/archive").exchange()
 
         assertThat(mvc.post().uri("/api/tickets/WORK-002/unarchive").exchange()).hasStatus(HttpStatus.NO_CONTENT)
@@ -262,7 +262,7 @@ class TicketControllerTests {
 
     @Test
     fun `delete removes an archived ticket and everything under it`() {
-        post("""{"name": "Story", "category": "WORK", "type": "STORY"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK"}""")
         post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-001"}""")
         mvc.post().uri("/api/tickets/WORK-001/archive").exchange()
 
@@ -275,7 +275,7 @@ class TicketControllerTests {
 
     @Test
     fun `delete refuses a ticket that isn't archived, or has something under it that isn't`() {
-        post("""{"name": "Story", "category": "WORK", "type": "STORY"}""")
+        post("""{"name": "Story", "category": "WORK", "type": "TASK"}""")
         post("""{"name": "Subtask", "category": "WORK", "type": "SUBTASK", "parentKey": "WORK-001"}""")
 
         assertThat(mvc.delete().uri("/api/tickets/WORK-001").exchange()).hasStatus(HttpStatus.BAD_REQUEST)

@@ -133,9 +133,7 @@ class QuickAddViewModelTest {
 
     @Test
     fun `children default to the type one level down`() {
-        assertEquals(TicketType.EPIC, childType(TicketType.PROJECT))
-        assertEquals(TicketType.STORY, childType(TicketType.EPIC))
-        assertEquals(TicketType.SUBTASK, childType(TicketType.STORY))
+        assertEquals(TicketType.TASK, childType(TicketType.EPIC))
         assertEquals(TicketType.SUBTASK, childType(TicketType.TASK))
         assertEquals(TicketType.SUBTASK, childType(TicketType.BUG))
     }
@@ -145,12 +143,12 @@ class QuickAddViewModelTest {
         val parent = TicketResponse(key = "WORK-031", category = "WORK", type = TicketType.EPIC, status = TicketStatus.TODO, name = "Launch")
         val viewModel = QuickAddViewModel(api, parent = parent)
         assertEquals("WORK", viewModel.state.value.categoryKey)
-        assertEquals(TicketType.STORY, viewModel.state.value.type)
+        assertEquals(TicketType.TASK, viewModel.state.value.type)
 
         viewModel.onTextChange("Send invites")
         viewModel.submit()
 
-        assertEquals(CreateTicketRequest("Send invites", "WORK", TicketType.STORY, parentKey = "WORK-031"), api.lastRequest)
+        assertEquals(CreateTicketRequest("Send invites", "WORK", TicketType.TASK, parentKey = "WORK-031"), api.lastRequest)
     }
 
     @Test

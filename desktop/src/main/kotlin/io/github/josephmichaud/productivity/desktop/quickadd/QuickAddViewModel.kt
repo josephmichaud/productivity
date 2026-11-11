@@ -20,10 +20,9 @@ import kotlinx.serialization.json.put
 import retrofit2.HttpException
 import java.io.IOException
 
-/** The usual type one level down: Project to Epic, Epic to Story, anything else to Subtask. */
+/** The usual type one level down: Epic to Task, anything else to Subtask. */
 fun childType(parentType: TicketType): TicketType = when (parentType) {
-    TicketType.PROJECT -> TicketType.EPIC
-    TicketType.EPIC -> TicketType.STORY
+    TicketType.EPIC -> TicketType.TASK
     else -> TicketType.SUBTASK
 }
 
