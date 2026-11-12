@@ -6,6 +6,7 @@ import io.github.josephmichaud.productivity.desktop.api.ApiClient
 import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
+import io.github.josephmichaud.productivity.desktop.api.LogTimeRequest
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
@@ -45,10 +46,31 @@ fun ticketChanges(
     if (estimateMinutes != original.estimateMinutes) put("estimateMinutes", estimateMinutes)
 }
 
+/**
+ * Reads time worked as minutes: "1h 30m", "1.5h", "90m", or a plain number of minutes like "45".
+ * A leading "-" takes time off, to correct a mistake. Null when it can't be read or comes to nothing.
+ */
+fun parseDuration(text: String): Int? {
+    val compact = text.lowercase().filterNot(Char::isWhitespace)
+    val negative = compact.startsWith("-")
+    val body = compact.removePrefix("-")
+    val minutes = body.toIntOrNull() ?: run {
+        val match = DURATION.matchEntire(body) ?: return null
+        val (hours, mins) = match.destructured
+        if (hours.isEmpty() && mins.isEmpty()) return null
+        Math.round((hours.toDoubleOrNull() ?: 0.0) * 60).toInt() + (mins.toIntOrNull() ?: 0)
+    }
+    if (minutes <= 0) return null
+    return if (negative) -minutes else minutes
+}
+
+private val DURATION = Regex("""(?:(\d+(?:\.\d+)?)h)?(?:(\d+)m)?""")
+
 data class QuickAddState(
     val text: String = "",
     val description: String = "",
     val estimateText: String = "",
+    val timeText: String = "", // editing only: time worked to add to the total
     val categoryKey: String = "INBOX",
     val type: TicketType = TicketType.TASK,
     val status: TicketStatus = TicketStatus.BACKLOG,
@@ -100,6 +122,7 @@ class QuickAddViewModel(
     fun onTextChange(text: String) = _state.update { it.copy(text = text, error = null) }
     fun onDescriptionChange(description: String) = _state.update { it.copy(description = description) }
     fun onEstimateChange(estimate: String) = _state.update { it.copy(estimateText = estimate.filter(Char::isDigit), error = null) }
+    fun onTimeChange(time: String) = _state.update { it.copy(timeText = time, error = null) }
     fun onCategoryChange(categoryKey: String) = _state.update { it.copy(categoryKey = categoryKey) }
     fun onTypeChange(type: TicketType) = _state.update { it.copy(type = type) }
     fun onStatusChange(status: TicketStatus) = _state.update { it.copy(status = status) }
@@ -116,7 +139,11 @@ class QuickAddViewModel(
             return
         }
         current.editing?.let { original ->
-            save(original, ticketChanges(original, name, current.type, current.status, current.description.trim().takeIf { it.isNotEmpty() }, estimate))
+            val time = current.timeText.takeIf { it.isNotBlank() }?.let { text ->
+                parseDuration(text) ?: return _state.update { it.copy(error = "Time worked should look like 1h 30m, 1.5h or 45") }
+            }
+            val changes = ticketChanges(original, name, current.type, current.status, current.description.trim().takeIf { it.isNotEmpty() }, estimate)
+            save(original, changes, time)
             return
         }
 
@@ -143,15 +170,20 @@ class QuickAddViewModel(
         }
     }
 
-    private fun save(original: TicketResponse, changes: JsonObject) {
-        if (changes.isEmpty()) {
+    /** Sends the edits, then the time worked, if either; after a failure, Save sends whatever's left. */
+    private fun save(original: TicketResponse, changes: JsonObject, minutesWorked: Int?) {
+        if (changes.isEmpty() && minutesWorked == null) {
             _state.update { it.copy(saved = true) }
             return
         }
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             try {
-                api.updateTicket(original.key, changes)
+                if (changes.isNotEmpty()) api.updateTicket(original.key, changes)
+                if (minutesWorked != null) {
+                    api.logTime(original.key, LogTimeRequest(minutesWorked))
+                    _state.update { it.copy(timeText = "") } // logged, so trying again won't log it twice
+                }
                 _state.update { it.copy(saving = false, saved = true) }
             } catch (e: IOException) {
                 _state.update { it.copy(saving = false, error = "Can't reach the server") }

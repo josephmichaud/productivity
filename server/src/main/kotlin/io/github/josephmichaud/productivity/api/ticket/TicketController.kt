@@ -54,6 +54,11 @@ class TicketController(private val ticketService: TicketService) {
         return ResponseEntity.noContent().build()
     }
 
+    /** Adds time worked to the ticket's total, as an entry in its history. */
+    @PostMapping("/{key}/time")
+    fun logTime(@PathVariable key: String, @Valid @RequestBody request: LogTimeRequest): TicketResponse =
+        ticketService.logTime(key, request.minutes!!)
+
     /** Permanently deletes an archived ticket and everything under it. */
     @DeleteMapping("/{key}")
     fun delete(@PathVariable key: String): ResponseEntity<Unit> {

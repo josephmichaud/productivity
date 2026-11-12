@@ -59,6 +59,10 @@ interface BufferApi {
     @PATCH("api/tickets/{key}")
     suspend fun updateTicket(@Path("key") key: String, @Body changes: JsonObject): TicketResponse
 
+    /** Adds time worked to the ticket's total; the answer has the new total. */
+    @POST("api/tickets/{key}/time")
+    suspend fun logTime(@Path("key") key: String, @Body request: LogTimeRequest): TicketResponse
+
     /** Archives the ticket and everything under it. */
     @POST("api/tickets/{key}/archive")
     suspend fun archiveTicket(@Path("key") key: String)

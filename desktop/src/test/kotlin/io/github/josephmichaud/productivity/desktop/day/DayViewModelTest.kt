@@ -4,6 +4,7 @@ import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
+import io.github.josephmichaud.productivity.desktop.api.LogTimeRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
@@ -256,6 +257,8 @@ class DayViewModelTest {
         override suspend fun createCategory(request: CreateCategoryRequest): CategoryResponse = error("not used by the day screen")
         override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
             error("not used by the day screen")
+
+        override suspend fun logTime(key: String, request: LogTimeRequest): TicketResponse = error("not used by the day screen")
 
         override suspend fun categories() = listOf(
             CategoryResponse("HOME", "Home"),

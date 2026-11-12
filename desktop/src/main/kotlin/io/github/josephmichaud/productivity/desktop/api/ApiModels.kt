@@ -29,6 +29,13 @@ data class TicketResponse(
     val parentKey: String? = null,
     val description: String? = null,
     val estimateMinutes: Int? = null,
+    val timeSpentMinutes: Int = 0, // the running total of time logged
+)
+
+/** Time worked to add to a ticket; negative takes time off. */
+@Serializable
+data class LogTimeRequest(
+    val minutes: Int,
 )
 
 /** PATCH body that changes only a ticket's status; the server leaves every other field as it is. */

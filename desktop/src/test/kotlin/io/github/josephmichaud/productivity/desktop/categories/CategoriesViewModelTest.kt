@@ -4,6 +4,7 @@ import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
+import io.github.josephmichaud.productivity.desktop.api.LogTimeRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
@@ -127,6 +128,8 @@ class CategoriesViewModelTest {
         var created: CreateCategoryRequest? = null
         var updated: Pair<String, UpdateCategoryRequest>? = null
         var refuseWith: String? = null // a 400 response body
+
+        override suspend fun logTime(key: String, request: LogTimeRequest): TicketResponse = error("not used by the categories screen")
 
         override suspend fun categories() = categories.sortedBy { it.key }
 

@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.josephmichaud.productivity.desktop.ui.durationLabel
 import io.github.josephmichaud.productivity.desktop.ui.statusLabel
 import io.github.josephmichaud.productivity.desktop.ui.typeLabel
 import io.github.josephmichaud.productivity.shared.TicketStatus
@@ -146,6 +147,22 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            state.editing?.let { ticket ->
+                // Added to the ticket's total on Save, as its own entry in the history
+                OutlinedTextField(
+                    value = state.timeText,
+                    onValueChange = viewModel::onTimeChange,
+                    label = { Text("Add time worked") },
+                    placeholder = { Text("1h 30m, 1.5h or 45") },
+                    singleLine = true,
+                    supportingText = { Text(timeSoFar(ticket.timeSpentMinutes, ticket.estimateMinutes)) },
+                    modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                        if (enter && event.type == KeyEventType.KeyDown) viewModel.submit()
+                        enter
+                    },
+                )
+            }
         }
 
         Button(
@@ -154,6 +171,12 @@ fun QuickAddScreen(viewModel: QuickAddViewModel = viewModel { QuickAddViewModel(
             modifier = Modifier.align(Alignment.End),
         ) { Text(if (editing) "Save" else "Add") }
     }
+}
+
+/** "1h 30m worked so far, of a 2h estimate", or "Nothing logged yet". */
+private fun timeSoFar(spentMinutes: Int, estimateMinutes: Int?): String {
+    val estimate = estimateMinutes?.let { ", of a ${durationLabel(it)} estimate" }.orEmpty()
+    return if (spentMinutes == 0) "Nothing logged yet$estimate" else "${durationLabel(spentMinutes)} worked so far$estimate"
 }
 
 /** Backlog / To-Do toggle; the only statuses a new ticket starts in. */

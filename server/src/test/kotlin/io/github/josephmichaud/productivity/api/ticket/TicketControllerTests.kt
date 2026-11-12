@@ -216,6 +216,37 @@ class TicketControllerTests {
         assertThat(patch("WORK-001", """{"parentKey": "WORK-001"}""")).hasStatus(HttpStatus.BAD_REQUEST)
     }
 
+    // --- logging time ---
+
+    @Test
+    fun `logged time adds up, and each entry is in the history`() {
+        post("""{"name": "Write report", "category": "WORK"}""")
+
+        assertThat(logTime("WORK-001", 90)).hasStatusOk().bodyJson().extractingPath("$.timeSpentMinutes").isEqualTo(90)
+        assertThat(logTime("WORK-001", 45)).hasStatusOk().bodyJson().extractingPath("$.timeSpentMinutes").isEqualTo(135)
+        assertThat(logTime("WORK-001", -15)).hasStatusOk().bodyJson().extractingPath("$.timeSpentMinutes").isEqualTo(120)
+
+        assertThat(historyActions("WORK", 1)).containsExactly("CREATED", "TIME_LOGGED", "TIME_LOGGED", "TIME_LOGGED")
+        val deltas = jdbcClient.sql("SELECT minutes_delta FROM ticket_history WHERE action = 'TIME_LOGGED' ORDER BY ticket_history_id")
+            .query(Int::class.javaObjectType).list()
+        assertThat(deltas).containsExactly(90, 45, -15)
+    }
+
+    @Test
+    fun `logging time rejects zero, more than a day, a total below zero and an unknown ticket`() {
+        post("""{"name": "Write report", "category": "WORK"}""")
+        logTime("WORK-001", 30)
+
+        assertThat(logTime("WORK-001", 0)).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(logTime("WORK-001", 24 * 60 + 1)).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(logTime("WORK-001", -31)).hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(mvc.post().uri("/api/tickets/WORK-001/time").contentType(MediaType.APPLICATION_JSON).content("{}").exchange())
+            .hasStatus(HttpStatus.BAD_REQUEST)
+        assertThat(logTime("WORK-999", 30)).hasStatus(HttpStatus.NOT_FOUND)
+
+        assertThat(mvc.get().uri("/api/tickets/WORK-001")).bodyJson().extractingPath("$.timeSpentMinutes").isEqualTo(30)
+    }
+
     // --- archiving and deleting ---
 
     @Test
@@ -305,6 +336,9 @@ class TicketControllerTests {
 
     private fun patch(key: String, json: String) =
         mvc.patch().uri("/api/tickets/$key").contentType(MediaType.APPLICATION_JSON).content(json).exchange()
+
+    private fun logTime(key: String, minutes: Int) =
+        mvc.post().uri("/api/tickets/$key/time").contentType(MediaType.APPLICATION_JSON).content("""{"minutes": $minutes}""").exchange()
 
     private fun historyActions(categoryKey: String, ticketNumber: Int): List<String> =
         jdbcClient.sql(

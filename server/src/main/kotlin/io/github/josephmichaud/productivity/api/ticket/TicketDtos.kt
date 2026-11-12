@@ -3,8 +3,10 @@ package io.github.josephmichaud.productivity.api.ticket
 import io.github.josephmichaud.productivity.shared.TicketStatus
 import io.github.josephmichaud.productivity.shared.TicketType
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
+import org.hibernate.validator.constraints.Range
 import org.openapitools.jackson.nullable.JsonNullable
 import java.time.Instant
 
@@ -38,6 +40,18 @@ data class UpdateTicketRequest(
     val estimateMinutes: JsonNullable<Int?> = JsonNullable.undefined(),
     val parentKey: JsonNullable<String?> = JsonNullable.undefined(),
 )
+
+/**
+ * Time worked on a ticket, added to its total. Negative takes time off, to correct a mistake; the
+ * total can't go below zero. A day's worth either way at most, so a typo can't add a year.
+ */
+data class LogTimeRequest(
+    @field:NotNull
+    @field:Range(min = -MAX_MINUTES_PER_ENTRY, max = MAX_MINUTES_PER_ENTRY)
+    val minutes: Int?,
+)
+
+const val MAX_MINUTES_PER_ENTRY = 24L * 60
 
 data class TicketResponse(
     val key: String,

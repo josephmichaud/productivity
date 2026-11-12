@@ -84,6 +84,21 @@ class TicketService(
     }
 
     /**
+     * Adds [minutes] worked to the ticket's running total and records the entry in its history, so the
+     * total can always be rebuilt from the entries. Negative minutes correct an earlier entry.
+     */
+    fun logTime(key: String, minutes: Int): TicketResponse {
+        if (minutes == 0) throw InvalidRequestException("Log some time: minutes can't be 0")
+        val ticket = findTicket(key)
+        val total = ticket.timeSpentMinutes + minutes
+        if (total < 0) throw InvalidRequestException("${ticket.key} only has ${ticket.timeSpentMinutes} minutes logged")
+        ticket.timeSpentMinutes = total
+        historyRepository.save(TicketHistory(ticket, TicketAction.TIME_LOGGED, minutesDelta = minutes))
+        ticketRepository.flush() // so updatedAt in the response reflects this change
+        return TicketResponse.from(ticket)
+    }
+
+    /**
      * Permanently deletes an archived ticket. The database deletes everything under it, and their
      * history and day picks, with it, so it's only allowed once all of that is archived.
      */

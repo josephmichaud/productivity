@@ -4,6 +4,7 @@ import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
+import io.github.josephmichaud.productivity.desktop.api.LogTimeRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
@@ -785,6 +786,8 @@ class AllViewModelTest {
             CategoryResponse("HOME", "Home"),
             CategoryResponse("WORK", "Work"),
         )
+
+        override suspend fun logTime(key: String, request: LogTimeRequest): TicketResponse = error("not used by the All screen")
 
         override suspend fun categories() = categoryList
 

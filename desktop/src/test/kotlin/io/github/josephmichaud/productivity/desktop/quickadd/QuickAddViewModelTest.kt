@@ -4,6 +4,7 @@ import io.github.josephmichaud.productivity.desktop.api.BufferApi
 import io.github.josephmichaud.productivity.desktop.api.CategoryResponse
 import io.github.josephmichaud.productivity.desktop.api.CreateCategoryRequest
 import io.github.josephmichaud.productivity.desktop.api.CreateTicketRequest
+import io.github.josephmichaud.productivity.desktop.api.LogTimeRequest
 import io.github.josephmichaud.productivity.desktop.api.PlanEntryResponse
 import io.github.josephmichaud.productivity.desktop.api.TicketResponse
 import io.github.josephmichaud.productivity.desktop.api.UpdateCategoryRequest
@@ -233,6 +234,71 @@ class QuickAddViewModelTest {
         assertEquals("Write the report", state.text)
     }
 
+    // --- logging time ---
+
+    @Test
+    fun `time worked can be typed in hours, minutes or both`() {
+        assertEquals(90, parseDuration("1h 30m"))
+        assertEquals(90, parseDuration("1.5h"))
+        assertEquals(90, parseDuration("90m"))
+        assertEquals(45, parseDuration("45"))
+        assertEquals(120, parseDuration(" 2H "))
+        assertEquals(-15, parseDuration("-15m")) // a correction
+        assertNull(parseDuration("soon"))
+        assertNull(parseDuration("0"))
+        assertNull(parseDuration("h"))
+    }
+
+    @Test
+    fun `saving an edit with time worked sends the changes, then the time`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        viewModel.onTextChange("Write the report")
+        viewModel.onTimeChange("1h 15m")
+
+        viewModel.submit()
+
+        assertEquals("WORK-031", api.lastUpdate?.first)
+        assertEquals("WORK-031" to LogTimeRequest(75), api.lastTimeLogged)
+        assertTrue(viewModel.state.value.saved)
+    }
+
+    @Test
+    fun `time worked alone is logged without changing anything else`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        viewModel.onTimeChange("30")
+
+        viewModel.submit()
+
+        assertNull(api.lastUpdate)
+        assertEquals("WORK-031" to LogTimeRequest(30), api.lastTimeLogged)
+        assertTrue(viewModel.state.value.saved)
+    }
+
+    @Test
+    fun `time worked that can't be read is shown and nothing is sent`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        viewModel.onTimeChange("an hour")
+
+        viewModel.submit()
+
+        assertEquals("Time worked should look like 1h 30m, 1.5h or 45", viewModel.state.value.error)
+        assertNull(api.lastTimeLogged)
+        assertFalse(viewModel.state.value.saved)
+    }
+
+    @Test
+    fun `if logging the time fails, the form stays open with the time still in it`() {
+        val viewModel = QuickAddViewModel(api, editing = original)
+        api.failNextTime = IOException("offline")
+        viewModel.onTimeChange("30")
+
+        viewModel.submit()
+
+        assertEquals("Can't reach the server", viewModel.state.value.error)
+        assertEquals("30", viewModel.state.value.timeText)
+        assertFalse(viewModel.state.value.saved)
+    }
+
     /** In-memory stand-in for the server that records what the view model sends. */
     private class FakeApi : BufferApi {
         var lastRequest: CreateTicketRequest? = null
@@ -241,6 +307,8 @@ class QuickAddViewModelTest {
         var createCount = 0
         var lastUpdate: Pair<String, JsonObject>? = null
         var failNextUpdate: Exception? = null
+        var lastTimeLogged: Pair<String, LogTimeRequest>? = null
+        var failNextTime: Exception? = null
         private var nextNumber = 1
 
         override suspend fun createTicket(request: CreateTicketRequest): TicketResponse {
@@ -271,6 +339,12 @@ class QuickAddViewModelTest {
         override suspend fun createCategory(request: CreateCategoryRequest): CategoryResponse = error("not used by the quick-add screen")
         override suspend fun updateCategory(key: String, request: UpdateCategoryRequest): CategoryResponse =
             error("not used by the quick-add screen")
+
+        override suspend fun logTime(key: String, request: LogTimeRequest): TicketResponse {
+            failNextTime?.let { failNextTime = null; throw it }
+            lastTimeLogged = key to request
+            return TicketResponse(key = key, category = "WORK", type = TicketType.TASK, status = TicketStatus.TODO, name = "")
+        }
 
         override suspend fun categories() = listOf(
             CategoryResponse("INBOX", "Inbox"),
